@@ -1,6 +1,6 @@
 // ============================================================================
-// SPORELING v5.0: WASD/TOUCH CONTROLLER, DEEP BURROW UI & 60FPS MAIN LOOP
-// File: js/5-editor-main.js
+// SPORELING v5.1: DNA EVOLUTION SHOP, OBJECTIVE HUD & 60FPS CONTROLLER
+// File: js/5-editor-main.js — PART 1 OF 2 (PASTE THIS FIRST)
 // ============================================================================
 
 window.GameMain = {
@@ -24,6 +24,7 @@ window.GameMain = {
         mode: "menu", // 'menu', 'playing', 'cutscene', 'gameover'
         stageIndex: 0,
         stageXP: 0,
+        stageKills: 0,
         currentDepthMeters: 0,
         score: 0,
         gridCols: 44,
@@ -54,19 +55,25 @@ window.GameMain = {
             name: "Apple Burrower",
             level: 1,
             xp: 0,
-            xpToNext: 65,
+            xpToNext: 75,
+            dna: 30, // Starter DNA so you can buy your first organ or save for Thorn Piercer!
+            upgradeCount: 0,
+            combatPowerTier: 1,
             hp: 100,
             maxHp: 100,
-            hpRegen: 1.5,
-            biteDmg: 18,
-            moveSpeed: 160,
+            hpRegen: 1.2,
+            biteDmg: 16,
+            moveSpeed: 154,
             drillPower: 1.0,
+            armorReduction: 0,
+            dnaHarvestMult: 1.0,
             baseRadius: 16,
             x: 500,
             y: 500,
             angle: 0,
             paletteId: "emerald",
             morphologyId: "segmented",
+            unlockedMorphologies: ["segmented"],
             mouthId: "crusher",
             segmentOrgans: ["none", "none", "none", "none", "none", "none"],
             segments: [
@@ -81,6 +88,7 @@ window.GameMain = {
             dashTimer: 0,
             biteTimer: 0,
             buffTimer: 0,
+            hazardTimer: 0,
             buffName: "",
             buffType: ""
         }
@@ -101,9 +109,8 @@ window.GameMain = {
         if (window.GameAudio) window.GameAudio.init();
 
         this.bindInputs();
-        this.buildCustomizerUI();
-
         window.GameCombat.recalcPlayerStats(this.state.player);
+        this.buildCustomizerUI();
         window.GameCombat.initStageWorld(this.state, 0);
 
         this.lastTime = performance.now();
@@ -130,8 +137,13 @@ window.GameMain = {
                 e.preventDefault();
                 window.GameCombat.triggerActiveSkill(this.state);
             }
-            if ((k === "e" || k === "c") && this.state.mode === "playing") {
-                this.openEditorModal(true);
+            if ((k === "e" || k === "c") && (this.state.mode === "playing" || this.state.mode === "menu")) {
+                e.preventDefault();
+                if (this.state.mode === "playing") {
+                    this.openEditorModal(true);
+                } else {
+                    this.closeEditorModal();
+                }
             }
         });
 
@@ -140,7 +152,6 @@ window.GameMain = {
             this.input.keys[k] = false;
         });
 
-        // Mouse & Touch Steering (Hold Left-Click or Touch-Drag to steer on mobile/laptop)
         const updatePointer = (clientX, clientY) => {
             this.input.pointerScreenX = clientX;
             this.input.pointerScreenY = clientY;
@@ -177,7 +188,6 @@ window.GameMain = {
             }
         });
 
-        // Bottom Tectonic Dash Banner Click (Mobile & Desktop)
         const skillBanner = document.getElementById("hud-skill-banner");
         if (skillBanner) {
             skillBanner.addEventListener("click", () => {
@@ -187,7 +197,6 @@ window.GameMain = {
             });
         }
 
-        // Top HUD Buttons
         const btnEvolve = document.getElementById("btn-open-evolve");
         if (btnEvolve) {
             btnEvolve.addEventListener("click", () => this.openEditorModal(true));
@@ -204,12 +213,11 @@ window.GameMain = {
     },
 
     // ------------------------------------------------------------------------
-    // 2. DEEP BURROW START & EVOLUTION MODAL UI BUILDER
+    // 2. DNA EVOLUTION SHOP & MORPHOLOGY / ORGAN CUSTOMIZER UI
     // ------------------------------------------------------------------------
     buildCustomizerUI() {
         const p = this.state.player;
 
-        // Creature Name Input & Randomizer
         const nameInput = document.getElementById("inp-creature-name");
         if (nameInput) {
             nameInput.value = p.name;
@@ -229,48 +237,46 @@ window.GameMain = {
             });
         }
 
-        this.renderMorphologyGrid();
-        this.renderPaletteGrid();
-        this.renderMouthGrid();
-        this.renderSegmentSlotsUI();
+        // Inject Live DNA Wallet & Combat Power Banner into Modal if not present
+        const modalCard = document.querySelector(".burrow-modal-card");
+        const previewCanvas = document.getElementById("preview-canvas");
+        if (modalCard && previewCanvas && !document.getElementById("modal-dna-banner")) {
+            const banner = document.createElement("div");
+            banner.id = "modal-dna-banner";
+            banner.style.cssText = "display:flex;justify-content:space-between;align-items:center;background:rgba(16,185,129,0.16);border:1.5px solid #10b981;border-radius:10px;padding:8px 12px;margin-bottom:10px;font-size:12px;font-weight:800;color:#ecfdf5;";
+            modalCard.insertBefore(banner, previewCanvas.nextSibling);
+        }
 
-        // Rewarded Ad Boost Button
+        this.refreshModalAll();
+
+        // Rewarded Ad Boost Button (+120 DNA + 150 XP)
         const btnAdBoost = document.getElementById("btn-ad-boost");
         if (btnAdBoost) {
+            btnAdBoost.textContent = "🎁 Watch Short Ad: +120 🧬 DNA & +150 Evolution XP";
             btnAdBoost.addEventListener("click", () => {
                 if (!window.PortalSDK) return;
                 window.PortalSDK.requestRewardedAd(() => {
-                    window.GameCombat.grantXP(this.state, 160);
-                    for (let i = 1; i < p.segmentOrgans.length; i++) {
-                        if (p.segmentOrgans[i] === "none") p.segmentOrgans[i] = "spikes";
-                    }
+                    p.dna += 120;
+                    window.GameCombat.grantXP(this.state, 150);
                     window.GameCombat.recalcPlayerStats(p);
-                    this.renderSegmentSlotsUI();
+                    this.refreshModalAll();
+                    if (window.GameAudio) window.GameAudio.playSFX("evolve");
                 });
             });
         }
 
-        // Start / Resume Burrowing Button
         const btnStart = document.getElementById("btn-start-game");
         if (btnStart) {
-            btnStart.addEventListener("click", () => {
-                if (window.GameAudio) {
-                    window.GameAudio.resumeContext();
-                    window.GameAudio.playSFX("evolve");
-                }
-                if (window.PortalSDK) window.PortalSDK.GameplayStart();
-                document.getElementById("editor-modal").classList.add("hidden");
-                this.state.mode = "playing";
-            });
+            btnStart.addEventListener("click", () => this.closeEditorModal());
         }
 
-        // Game Over Buttons
         const btnReviveAd = document.getElementById("btn-revive-ad");
         if (btnReviveAd) {
             btnReviveAd.addEventListener("click", () => {
                 if (!window.PortalSDK) return;
                 window.PortalSDK.requestRewardedAd(() => {
                     p.hp = p.maxHp;
+                    p.dna += 60;
                     p.dashTimer = 1.5;
                     document.getElementById("gameover-modal").classList.add("hidden");
                     this.state.mode = "playing";
@@ -289,6 +295,24 @@ window.GameMain = {
                 if (window.PortalSDK) window.PortalSDK.GameplayStart();
             });
         }
+    },refreshModalAll() {
+        const p = this.state.player;
+        window.GameCombat.recalcPlayerStats(p);
+
+        const banner = document.getElementById("modal-dna-banner");
+        if (banner) {
+            const cfg = window.GameData.STAGES[this.state.stageIndex] || window.GameData.STAGES[0];
+            banner.innerHTML = `
+                <span>🧬 DNA AVAILABLE: <strong style="color:#34d399;font-size:14px;">${p.dna}</strong></span>
+                <span>⚔️ Bite: <strong style="color:#fbbf24">${p.biteDmg}</strong> • ❤️ HP: <strong>${p.maxHp}</strong> • 🛡️ Tier: <strong>${p.combatPowerTier}</strong></span>
+                <span>🎯 Stage Upgrades: <strong style="color:${p.upgradeCount >= cfg.reqUpgrades ? '#34d399' : '#f87171'}">${p.upgradeCount}/${cfg.reqUpgrades}</strong></span>
+            `;
+        }
+
+        this.renderMorphologyGrid();
+        this.renderPaletteGrid();
+        this.renderMouthGrid();
+        this.renderSegmentSlotsUI();
     },
 
     renderMorphologyGrid() {
@@ -299,21 +323,51 @@ window.GameMain = {
         const morphs = window.GameData.MORPHOLOGIES;
 
         morphs.forEach((m, idx) => {
+            const isUnlocked = p.unlockedMorphologies.includes(m.id) || m.dnaCost === 0;
+            const isSelected = p.morphologyId === m.id;
+            const canAfford = p.dna >= m.dnaCost;
+
             const card = document.createElement("button");
-            card.className = "morph-card" + (p.morphologyId === m.id ? " active" : "");
+            card.className = "morph-card" + (isSelected ? " active" : "");
+            if (!isUnlocked && !canAfford) {
+                card.style.opacity = "0.55";
+            }
+
+            const statusBadge = isSelected
+                ? `<div style="font-size:9px;color:#34d399;font-weight:800;">✓ EQUIPPED</div>`
+                : (isUnlocked
+                    ? `<div style="font-size:9px;color:#93c5fd;font-weight:800;">UNLOCKED</div>`
+                    : `<div style="font-size:9px;color:${canAfford ? '#fbbf24' : '#f87171'};font-weight:800;">🔒 ${m.dnaCost} 🧬</div>`);
+
             card.innerHTML = `
                 <div class="morph-icon">${m.icon}</div>
                 <div class="morph-name">${m.name}</div>
+                ${statusBadge}
             `;
-            card.title = m.desc;
+            card.title = `${m.name} (Tier ${m.tier}): ${m.desc}`;
+
             card.addEventListener("click", () => {
-                p.morphologyId = m.id;
+                if (isUnlocked) {
+                    p.morphologyId = m.id;
+                } else if (p.dna >= m.dnaCost) {
+                    p.dna -= m.dnaCost;
+                    p.unlockedMorphologies.push(m.id);
+                    p.morphologyId = m.id;
+                    if (window.GameAudio) window.GameAudio.playSFX("evolve");
+                } else {
+                    const countLabel = document.getElementById("morph-count-label");
+                    if (countLabel) {
+                        countLabel.innerHTML = `<span style="color:#f87171">Need ${m.dnaCost} 🧬 DNA to unlock ${m.name}! (Eat pulp/bugs)</span>`;
+                    }
+                    return;
+                }
+
                 const countLabel = document.getElementById("morph-count-label");
-                if (countLabel) countLabel.textContent = `${idx + 1} / ${morphs.length} • ${m.desc}`;
-                window.GameCombat.recalcPlayerStats(p);
-                this.renderMorphologyGrid();
+                if (countLabel) countLabel.textContent = `Tier ${m.tier}/${morphs.length} • ${m.desc}`;
+                this.refreshModalAll();
                 if (window.GameAudio) window.GameAudio.playSFX("click");
             });
+
             grid.appendChild(card);
         });
     },
@@ -353,8 +407,7 @@ window.GameMain = {
             `;
             btn.addEventListener("click", () => {
                 p.mouthId = m.id;
-                window.GameCombat.recalcPlayerStats(p);
-                this.renderMouthGrid();
+                this.refreshModalAll();
                 if (window.GameAudio) window.GameAudio.playSFX("click");
             });
             grid.appendChild(btn);
@@ -384,15 +437,37 @@ window.GameMain = {
         }
 
         window.GameData.SEGMENT_ORGANS.forEach((org) => {
+            if (org.id === "none") return;
             const ob = document.createElement("button");
             const curOrgan = p.segmentOrgans[this.state.selectedSlotIndex] || "none";
-            ob.className = "organ-choice-btn" + (curOrgan === org.id ? " active" : "");
-            ob.innerHTML = `<span>${org.icon} ${org.name}</span><small>${org.desc}</small>`;
+            const isEquippedHere = curOrgan === org.id;
+            const cost = org.dnaCost || 25;
+            const canAfford = p.dna >= cost;
+
+            ob.className = "organ-choice-btn" + (isEquippedHere ? " active" : "");
+            if (!isEquippedHere && !canAfford) ob.style.opacity = "0.55";
+
+            ob.innerHTML = `
+                <span>${org.icon} ${org.name} <strong style="color:${canAfford ? '#34d399' : '#f87171'}">(${cost} 🧬)</strong></span>
+                <small>${org.desc}</small>
+            `;
             ob.addEventListener("click", () => {
+                if (isEquippedHere) return;
+                if (p.dna < cost) return;
+
+                p.dna -= cost;
                 p.segmentOrgans[this.state.selectedSlotIndex] = org.id;
-                window.GameCombat.recalcPlayerStats(p);
-                this.renderSegmentSlotsUI();
-                if (window.GameAudio) window.GameAudio.playSFX("click");
+
+                // Automatically move selection to the next empty segment slot for fast upgrading!
+                for (let next = 1; next < p.segments.length; next++) {
+                    if (!p.segmentOrgans[next] || p.segmentOrgans[next] === "none") {
+                        this.state.selectedSlotIndex = next;
+                        break;
+                    }
+                }
+
+                this.refreshModalAll();
+                if (window.GameAudio) window.GameAudio.playSFX("evolve");
             });
             pickerWrap.appendChild(ob);
         });
@@ -401,17 +476,24 @@ window.GameMain = {
     openEditorModal(isMidGame) {
         this.state.mode = "menu";
         if (window.PortalSDK) window.PortalSDK.GameplayStop();
-        this.renderSegmentSlotsUI();
+        this.refreshModalAll();
         const btnStart = document.getElementById("btn-start-game");
         if (btnStart) {
-            btnStart.textContent = isMidGame ? "🔥 RESUME BURROWING" : "🍏 HATCH INSIDE THE APPLE & BURROW";
+            btnStart.textContent = isMidGame ? "🔥 APPLY DNA UPGRADES & RESUME BURROWING" : "🍏 HATCH INSIDE THE APPLE & BURROW";
         }
         document.getElementById("editor-modal").classList.remove("hidden");
     },
 
-    // ------------------------------------------------------------------------
-    // 3. TRIGGER 3.8-SECOND STAGE TRANSITION CUTSCENE (APPLE FALL -> UNDERGROUND)
-    // ------------------------------------------------------------------------
+    closeEditorModal() {
+        if (window.GameAudio) {
+            window.GameAudio.resumeContext();
+            window.GameAudio.playSFX("evolve");
+        }
+        if (window.PortalSDK) window.PortalSDK.GameplayStart();
+        document.getElementById("editor-modal").classList.add("hidden");
+        this.state.mode = "playing";
+    },
+
     triggerStageCompleteCutscene() {
         const curIdx = this.state.stageIndex;
         const cfg = window.GameData.STAGES[curIdx];
@@ -429,26 +511,32 @@ window.GameMain = {
             caption: cfg.cutscene.caption,
             nextTitle: cfg.cutscene.nextTitle
         };
-
         if (window.GameAudio) window.GameAudio.playSFX("evolve");
     },
 
     // ------------------------------------------------------------------------
-    // 4. UPDATE TOP & BOTTOM HUD BARS
+    // 3. UPDATE TOP HUD WITH DNA COUNTER & 3-PART BOSS OBJECTIVE CHECKLIST
     // ------------------------------------------------------------------------
     updateHUD() {
         const p = this.state.player;
         const cfg = window.GameData.STAGES[this.state.stageIndex] || window.GameData.STAGES[0];
 
         const elName = document.getElementById("hud-name-lv");
-        if (elName) elName.textContent = `🐛 ${p.name} Lv.${p.level}`;
+        if (elName) elName.textContent = `🐛 ${p.name} Lv.${p.level} (Tier ${p.combatPowerTier})`;
 
         const elDepth = document.getElementById("hud-depth");
-        if (elDepth) elDepth.textContent = `🧭 ${this.state.currentDepthMeters}m`;
+        if (elDepth) elDepth.textContent = `🧬 ${p.dna} DNA • 🧭 ${this.state.currentDepthMeters}m`;
 
-        const pct = Math.min(100, Math.round((this.state.stageXP / cfg.targetXP) * 100));
+        const xpPct = Math.min(100, Math.round((this.state.stageXP / cfg.targetXP) * 100));
+        const killsTxt = `${Math.min(cfg.reqKills, this.state.stageKills)}/${cfg.reqKills}`;
+        const upgTxt = `${Math.min(cfg.reqUpgrades, p.upgradeCount)}/${cfg.reqUpgrades}`;
+
         const elStratum = document.getElementById("hud-stratum");
-        if (elStratum) elStratum.textContent = `${cfg.name} (${pct}%)`;
+        if (elStratum) {
+            elStratum.textContent = this.state.bossSpawned
+                ? `⚠️ SLAY ${cfg.name} BOSS!`
+                : `${cfg.name} • XP ${xpPct}% • Kills ${killsTxt} • Upgrades ${upgTxt}`;
+        }
 
         const elBuff = document.getElementById("hud-buff");
         if (elBuff) {
@@ -471,7 +559,19 @@ window.GameMain = {
             elHpText.textContent = `${Math.ceil(p.hp)} / ${p.maxHp}`;
         }
 
-        // Bottom Active Skill Banner
+        const btnEvolve = document.getElementById("btn-open-evolve");
+        if (btnEvolve) {
+            if (p.dna >= 25) {
+                btnEvolve.textContent = `🧬 EVOLVE [E] (${p.dna} DNA!)`;
+                btnEvolve.style.background = "#15803d";
+                btnEvolve.style.borderColor = "#4ade80";
+            } else {
+                btnEvolve.textContent = `🧬 Evolve [E] (${p.dna} DNA)`;
+                btnEvolve.style.background = "rgba(24, 18, 12, 0.92)";
+                btnEvolve.style.borderColor = "#f59e0b";
+            }
+        }
+
         const mouth = window.GameData.MOUTHS.find(m => m.id === p.mouthId) || window.GameData.MOUTHS[0];
         const sTitle = document.getElementById("skill-banner-title");
         const sDesc = document.getElementById("skill-banner-desc");
@@ -485,15 +585,11 @@ window.GameMain = {
         }
     },
 
-    // ------------------------------------------------------------------------
-    // 5. MAIN 60FPS GAME & CUTSCENE LOOP
-    // ------------------------------------------------------------------------
     loop(timestamp) {
         const dt = Math.min(0.05, (timestamp - this.lastTime) / 1000);
         this.lastTime = timestamp;
         this.elapsedTime += dt;
 
-        // Render live menu preview if modal is open
         if (this.state.mode === "menu" && this.previewCtx && this.previewCanvas) {
             const p = this.state.player;
             window.GameRenderer.renderMenuPreview(
@@ -520,16 +616,13 @@ window.GameMain = {
         } else if (this.state.mode === "cutscene") {
             this.state.cutscene.progress += dt / this.state.cutscene.duration;
             if (this.state.cutscene.progress >= 1.0) {
-                // Advance to next underground stratum!
                 const nextIdx = this.state.cutscene.toStageIdx;
-                this.state.stageXP = 0;
                 this.state.player.hp = this.state.player.maxHp;
                 window.GameCombat.initStageWorld(this.state, nextIdx);
                 this.state.mode = "playing";
             }
         }
 
-        // Draw World or Cutscene
         if (this.state.mode === "cutscene") {
             window.GameRenderer.renderStageCutscene(
                 this.ctx,
