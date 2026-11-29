@@ -1,291 +1,552 @@
 // ============================================================================
-// MODULE 5: PER-SEGMENT SLOT EDITOR UI, INPUT & 60FPS MAIN LOOP
+// SPORELING v5.0: WASD/TOUCH CONTROLLER, DEEP BURROW UI & 60FPS MAIN LOOP
+// File: js/5-editor-main.js
 // ============================================================================
-const input = { targetX: W / 2, targetY: H / 2, boost: false, skill: false };
-window.addEventListener('mousemove', e => { input.targetX = e.clientX; input.targetY = e.clientY; });
-window.addEventListener('mousedown', e => { sfx.ensure(); if (e.button === 0) input.skill = true; if (e.button === 2) input.boost = true; });
-window.addEventListener('mouseup', e => { if (e.button === 0) input.skill = false; if (e.button === 2) input.boost = false; });
-window.addEventListener('contextmenu', e => e.preventDefault());
-window.addEventListener('keydown', e => { if (e.code === 'Space') input.boost = true; if (e.code === 'KeyE' && state.inGame) openEditor(); });
-window.addEventListener('keyup', e => { if (e.code === 'Space') input.boost = false; });
-canvas.addEventListener('touchstart', e => {
-  sfx.ensure();
-  if (e.touches.length > 0) { input.targetX = e.touches[0].clientX; input.targetY = e.touches[0].clientY; }
-  input.skill = true; if (e.touches.length >= 2) input.boost = true;
-}, { passive: true });
-canvas.addEventListener('touchmove', e => {
-  if (e.touches.length > 0) { input.targetX = e.touches[0].clientX; input.targetY = e.touches[0].clientY; }
-}, { passive: true });
-canvas.addEventListener('touchend', e => { if (e.touches.length === 0) input.skill = false; if (e.touches.length < 2) input.boost = false; });
 
-function initPlayerSpine() {
-  player.spine = [];
-  const r = massToWorldR(player.mass), totalSegs = state.bodySlots.length + 1;
-  for (let i = 0; i < totalSegs; i++) player.spine.push({ x: player.x - i * r * 0.75, y: player.y, r });
-  recalcStats(); player.hp = player.maxHp; player.stamina = player.maxStamina;
-}
+window.GameMain = {
+    canvas: null,
+    ctx: null,
+    previewCanvas: null,
+    previewCtx: null,
+    lastTime: 0,
+    elapsedTime: 0,
 
-function recalcStats() {
-  const segs = state.bodySlots.length + 1;
-  player.maxHp = 95 + segs * 35 + countOrgan('spikes') * 35 + countOrgan('legs') * 25;
-  player.maxStamina = 100 + countOrgan('jets') * 30 + countOrgan('fins') * 15;
-  if (player.hp > player.maxHp) player.hp = player.maxHp;
-}
+    input: {
+        keys: {},
+        pointerActive: false,
+        pointerScreenX: 0,
+        pointerScreenY: 0,
+        pointerWorldX: 0,
+        pointerWorldY: 0
+    },
 
-function startLineage(lineage) {
-  sfx.ensure(); sfx.levelUp();
-  state.lineage = lineage; state.headTier = 1;
-  if (lineage === 'carnivore') {
-    state.headMouth = 'jaw'; state.paletteIdx = 2; state.pattern = 'spine';
-    state.widths = [1.2, 1.15, 0.55]; state.bodySlots = ['fins', 'spikes', 'jets'];
-  } else if (lineage === 'herbivore') {
-    state.headMouth = 'spitter'; state.paletteIdx = 1; state.pattern = 'spots';
-    state.widths = [0.95, 1.45, 0.65]; state.bodySlots = ['fins', 'poison', 'fins'];
-  } else {
-    state.headMouth = 'proboscis'; state.paletteIdx = 0; state.pattern = 'bioglow';
-    state.widths = [0.9, 1.15, 0.55]; state.bodySlots = ['tentacles', 'fins', 'jets'];
-  }
-  document.getElementById('title-modal').classList.remove('open');
-  document.getElementById('hud').style.display = 'flex';
-  document.getElementById('boss-hud').style.display = 'none';
-  state.inGame = true; state.paused = false; state.stageIdx = 0;
-  state.bossDefeated = [false, false, false, false, false];
-  player.mass = 12; camera.zoom = 1.15;
-  initPlayerSpine(); populateOcean(); updateHud(); cgStart();
-}
+    state: {
+        mode: "menu", // 'menu', 'playing', 'cutscene', 'gameover'
+        stageIndex: 0,
+        stageXP: 0,
+        currentDepthMeters: 0,
+        score: 0,
+        gridCols: 44,
+        gridRows: 44,
+        tileSize: 48,
+        grid: [],
+        foods: [],
+        enemies: [],
+        projectiles: [],
+        particles: [],
+        popups: [],
+        bossSpawned: false,
+        harpoon: { active: false, x: 0, y: 0, timer: 0 },
+        camera: { x: 0, y: 0, zoom: 1.0 },
+        cutscene: {
+            active: false,
+            progress: 0,
+            duration: 3.8,
+            fromStageIdx: 0,
+            toStageIdx: 1,
+            type: "apple_fall",
+            title: "",
+            caption: "",
+            nextTitle: ""
+        },
+        selectedSlotIndex: 1,
+        player: {
+            name: "Apple Burrower",
+            level: 1,
+            xp: 0,
+            xpToNext: 65,
+            hp: 100,
+            maxHp: 100,
+            hpRegen: 1.5,
+            biteDmg: 18,
+            moveSpeed: 160,
+            drillPower: 1.0,
+            baseRadius: 16,
+            x: 500,
+            y: 500,
+            angle: 0,
+            paletteId: "emerald",
+            morphologyId: "segmented",
+            mouthId: "crusher",
+            segmentOrgans: ["none", "none", "none", "none", "none", "none"],
+            segments: [
+                { x: 500, y: 500 },
+                { x: 484, y: 500 },
+                { x: 468, y: 500 },
+                { x: 452, y: 500 },
+                { x: 436, y: 500 },
+                { x: 420, y: 500 }
+            ],
+            skillCooldown: 0,
+            dashTimer: 0,
+            biteTimer: 0,
+            buffTimer: 0,
+            buffName: "",
+            buffType: ""
+        }
+    },
 
-function openEditor() {
-  sfx.click(); state.paused = true; cgStop();
-  document.getElementById('sl-front').value = state.widths[0];
-  document.getElementById('sl-mid').value = state.widths[1];
-  document.getElementById('sl-rear').value = state.widths[2];
-  renderEditorUI();
-  document.getElementById('editor-modal').classList.add('open');
-}
+    init() {
+        this.canvas = document.getElementById("game-canvas");
+        this.ctx = this.canvas.getContext("2d");
+        this.previewCanvas = document.getElementById("preview-canvas");
+        if (this.previewCanvas) {
+            this.previewCtx = this.previewCanvas.getContext("2d");
+        }
 
-function updateSculpt() {
-  state.widths[0] = parseFloat(document.getElementById('sl-front').value);
-  state.widths[1] = parseFloat(document.getElementById('sl-mid').value);
-  state.widths[2] = parseFloat(document.getElementById('sl-rear').value);
-}
+        window.addEventListener("resize", () => this.resize());
+        this.resize();
 
-function closeEditor() {
-  sfx.levelUp();
-  document.getElementById('editor-modal').classList.remove('open');
-  state.paused = false; recalcStats(); player.hp = player.maxHp;
-  updateHud(); cgStart();
-}
+        if (window.PortalSDK) window.PortalSDK.init();
+        if (window.GameAudio) window.GameAudio.init();
 
-function selectSlot(idx) { sfx.click(); state.selectedSlotIdx = idx; renderEditorUI(); }
+        this.bindInputs();
+        this.buildCustomizerUI();
 
-function addBodySegment() {
-  const cost = 20 + state.bodySlots.length * 8;
-  if (state.bodySlots.length >= 8 || state.dna < cost) return;
-  state.dna -= cost;
-  state.bodySlots.push('none');
-  state.selectedSlotIdx = state.bodySlots.length - 1;
-  const last = player.spine[player.spine.length - 1];
-  player.spine.push({ x: last.x, y: last.y, r: last.r });
-  sfx.levelUp(); recalcStats(); renderEditorUI(); updateHud();
-}
+        window.GameCombat.recalcPlayerStats(this.state.player);
+        window.GameCombat.initStageWorld(this.state, 0);
 
-function equipMouthOrUpgrade(mouthId) {
-  const m = HEAD_MOUTHS.find(x => x.id === mouthId);
-  if (!m) return;
-  if (state.headMouth === mouthId) {
-    const upgCost = m.cost * state.headTier;
-    if (state.headTier >= 5 || state.dna < upgCost) return;
-    state.dna -= upgCost; state.headTier++; sfx.levelUp();
-  } else {
-    if (state.dna < m.cost) return;
-    state.dna -= m.cost; state.headMouth = mouthId;
-    state.lineage = mouthId === 'jaw' ? 'carnivore' : mouthId === 'spitter' ? 'herbivore' : 'omnivore';
-    sfx.levelUp();
-  }
-  renderEditorUI(); updateHud();
-}
+        this.lastTime = performance.now();
+        requestAnimationFrame((ts) => this.loop(ts));
+    },
 
-function equipSegmentOrgan(organId) {
-  const slotIdx = state.selectedSlotIdx;
-  if (slotIdx < 0 || slotIdx >= state.bodySlots.length) return;
-  const curId = state.bodySlots[slotIdx];
-  if (curId === organId) return;
-  const curOrgan = BODY_ORGANS.find(x => x.id === curId) || BODY_ORGANS[0];
-  const newOrgan = BODY_ORGANS.find(x => x.id === organId);
-  if (!newOrgan) return;
-  const netCost = newOrgan.cost - curOrgan.cost;
-  if (state.dna < netCost) return;
-  state.dna -= netCost; state.bodySlots[slotIdx] = organId;
-  sfx.levelUp(); recalcStats(); renderEditorUI(); updateHud();
-}
+    resize() {
+        if (!this.canvas) return;
+        this.canvas.width = window.innerWidth;
+        this.canvas.height = window.innerHeight;
+    },
 
-function renderEditorUI() {
-  document.getElementById('editor-dna').textContent = state.dna;
-  const segCost = 20 + state.bodySlots.length * 8;
-  const segBtn = document.getElementById('add-seg-btn');
-  segBtn.textContent = state.bodySlots.length >= 8 ? 'MAX 9 SEGMENTS' : `+ Grow Segment (🧬 ${segCost})`;
-  segBtn.disabled = state.bodySlots.length >= 8 || state.dna < segCost;
-  segBtn.style.opacity = segBtn.disabled ? '0.5' : '1';
+    // ------------------------------------------------------------------------
+    // 1. HYBRID CONTROLS: WASD / ARROWS + SPACE + MOBILE TOUCH / MOUSE DRAG
+    // ------------------------------------------------------------------------
+    bindInputs() {
+        window.addEventListener("keydown", (e) => {
+            if (document.activeElement && document.activeElement.tagName === "INPUT") return;
 
-  const strip = document.getElementById('slot-strip');
-  const headInfo = HEAD_MOUTHS.find(x => x.id === state.headMouth);
-  let html = `
-    <div class="slot-pill ${state.selectedSlotIdx === -1 ? 'selected' : ''}" onclick="selectSlot(-1)">
-      <span style="color:#fde047;">HEAD MOUTH</span>
-      <span>${headInfo ? headInfo.name : ''} (Lv.${state.headTier})</span>
-    </div>
-  `;
-  state.bodySlots.forEach((orgId, idx) => {
-    const oInfo = BODY_ORGANS.find(x => x.id === orgId);
-    html += `
-      <div class="slot-pill ${state.selectedSlotIdx === idx ? 'selected' : ''}" onclick="selectSlot(${idx})">
-        <span style="color:#a5f3fc;">SEGMENT ${idx + 1}</span>
-        <span>${oInfo ? oInfo.name : 'Empty'}</span>
-      </div>
-    `;
-  });
-  strip.innerHTML = html;
+            const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+            this.input.keys[k] = true;
 
-  const grid = document.getElementById('organ-grid');
-  grid.innerHTML = '';
-  if (state.selectedSlotIdx === -1) {
-    document.getElementById('slot-picker-title').textContent = 'HEAD SLOT — CHOOSE OR UPGRADE MOUTH WEAPON (ONLY 1 MOUTH AT A TIME):';
-    for (const m of HEAD_MOUTHS) {
-      const isEq = state.headMouth === m.id;
-      const cost = isEq ? (m.cost * state.headTier) : m.cost;
-      const isMax = isEq && state.headTier >= 5;
-      const canBuy = !isMax && state.dna >= cost;
-      const card = document.createElement('div');
-      card.className = `organ-card ${isEq ? 'equipped' : ''}`;
-      card.innerHTML = `
-        <div>
-          <div class="organ-top"><span class="organ-name">${m.name}</span><span class="organ-lvl">${isEq ? `TIER ${state.headTier}/5` : 'SWITCH'}</span></div>
-          <div class="organ-desc">${m.desc}</div>
-        </div>
-        <button class="btn ${canBuy ? 'btn-green' : 'btn-secondary'}" style="width:100%; padding:7px; font-size:11px; ${!canBuy ? 'opacity:0.5;' : ''}" ${canBuy ? `onclick="equipMouthOrUpgrade('${m.id}')"` : 'disabled'}>
-          ${isMax ? 'MAX TIER 5' : isEq ? `Evolve Tier ${state.headTier + 1} (🧬 ${cost})` : `Equip Mouth (🧬 ${cost})`}
-        </button>
-      `;
-      grid.appendChild(card);
+            if (e.code === "Space" && this.state.mode === "playing") {
+                e.preventDefault();
+                window.GameCombat.triggerActiveSkill(this.state);
+            }
+            if ((k === "e" || k === "c") && this.state.mode === "playing") {
+                this.openEditorModal(true);
+            }
+        });
+
+        window.addEventListener("keyup", (e) => {
+            const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+            this.input.keys[k] = false;
+        });
+
+        // Mouse & Touch Steering (Hold Left-Click or Touch-Drag to steer on mobile/laptop)
+        const updatePointer = (clientX, clientY) => {
+            this.input.pointerScreenX = clientX;
+            this.input.pointerScreenY = clientY;
+            const zoom = this.state.camera.zoom || 1.0;
+            this.input.pointerWorldX = this.state.camera.x + (clientX - this.canvas.width / 2) / zoom;
+            this.input.pointerWorldY = this.state.camera.y + (clientY - this.canvas.height / 2) / zoom;
+        };
+
+        this.canvas.addEventListener("pointerdown", (e) => {
+            if (this.state.mode !== "playing") return;
+            if (e.button === 2) {
+                e.preventDefault();
+                window.GameCombat.triggerActiveSkill(this.state);
+                return;
+            }
+            this.input.pointerActive = true;
+            updatePointer(e.clientX, e.clientY);
+        });
+
+        window.addEventListener("pointermove", (e) => {
+            if (this.input.pointerActive) {
+                updatePointer(e.clientX, e.clientY);
+            }
+        });
+
+        window.addEventListener("pointerup", () => {
+            this.input.pointerActive = false;
+        });
+
+        this.canvas.addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            if (this.state.mode === "playing") {
+                window.GameCombat.triggerActiveSkill(this.state);
+            }
+        });
+
+        // Bottom Tectonic Dash Banner Click (Mobile & Desktop)
+        const skillBanner = document.getElementById("hud-skill-banner");
+        if (skillBanner) {
+            skillBanner.addEventListener("click", () => {
+                if (this.state.mode === "playing") {
+                    window.GameCombat.triggerActiveSkill(this.state);
+                }
+            });
+        }
+
+        // Top HUD Buttons
+        const btnEvolve = document.getElementById("btn-open-evolve");
+        if (btnEvolve) {
+            btnEvolve.addEventListener("click", () => this.openEditorModal(true));
+        }
+
+        const btnMute = document.getElementById("btn-mute");
+        if (btnMute) {
+            btnMute.addEventListener("click", () => {
+                if (!window.GameAudio) return;
+                const muted = window.GameAudio.toggleMute();
+                btnMute.textContent = muted ? "🔇" : "🔊";
+            });
+        }
+    },
+
+    // ------------------------------------------------------------------------
+    // 2. DEEP BURROW START & EVOLUTION MODAL UI BUILDER
+    // ------------------------------------------------------------------------
+    buildCustomizerUI() {
+        const p = this.state.player;
+
+        // Creature Name Input & Randomizer
+        const nameInput = document.getElementById("inp-creature-name");
+        if (nameInput) {
+            nameInput.value = p.name;
+            nameInput.addEventListener("input", (e) => {
+                p.name = e.target.value.trim() || "Shadow Burrower";
+            });
+        }
+
+        const btnRandom = document.getElementById("btn-random-name");
+        if (btnRandom) {
+            btnRandom.addEventListener("click", () => {
+                const list = window.GameData.RANDOM_NAMES;
+                const pick = list[Math.floor(Math.random() * list.length)];
+                p.name = pick;
+                if (nameInput) nameInput.value = pick;
+                if (window.GameAudio) window.GameAudio.playSFX("click");
+            });
+        }
+
+        this.renderMorphologyGrid();
+        this.renderPaletteGrid();
+        this.renderMouthGrid();
+        this.renderSegmentSlotsUI();
+
+        // Rewarded Ad Boost Button
+        const btnAdBoost = document.getElementById("btn-ad-boost");
+        if (btnAdBoost) {
+            btnAdBoost.addEventListener("click", () => {
+                if (!window.PortalSDK) return;
+                window.PortalSDK.requestRewardedAd(() => {
+                    window.GameCombat.grantXP(this.state, 160);
+                    for (let i = 1; i < p.segmentOrgans.length; i++) {
+                        if (p.segmentOrgans[i] === "none") p.segmentOrgans[i] = "spikes";
+                    }
+                    window.GameCombat.recalcPlayerStats(p);
+                    this.renderSegmentSlotsUI();
+                });
+            });
+        }
+
+        // Start / Resume Burrowing Button
+        const btnStart = document.getElementById("btn-start-game");
+        if (btnStart) {
+            btnStart.addEventListener("click", () => {
+                if (window.GameAudio) {
+                    window.GameAudio.resumeContext();
+                    window.GameAudio.playSFX("evolve");
+                }
+                if (window.PortalSDK) window.PortalSDK.GameplayStart();
+                document.getElementById("editor-modal").classList.add("hidden");
+                this.state.mode = "playing";
+            });
+        }
+
+        // Game Over Buttons
+        const btnReviveAd = document.getElementById("btn-revive-ad");
+        if (btnReviveAd) {
+            btnReviveAd.addEventListener("click", () => {
+                if (!window.PortalSDK) return;
+                window.PortalSDK.requestRewardedAd(() => {
+                    p.hp = p.maxHp;
+                    p.dashTimer = 1.5;
+                    document.getElementById("gameover-modal").classList.add("hidden");
+                    this.state.mode = "playing";
+                    window.PortalSDK.GameplayStart();
+                });
+            });
+        }
+
+        const btnRetryStage = document.getElementById("btn-retry-stage");
+        if (btnRetryStage) {
+            btnRetryStage.addEventListener("click", () => {
+                p.hp = p.maxHp;
+                window.GameCombat.initStageWorld(this.state, this.state.stageIndex);
+                document.getElementById("gameover-modal").classList.add("hidden");
+                this.state.mode = "playing";
+                if (window.PortalSDK) window.PortalSDK.GameplayStart();
+            });
+        }
+    },
+
+    renderMorphologyGrid() {
+        const grid = document.getElementById("morph-grid");
+        if (!grid) return;
+        grid.innerHTML = "";
+        const p = this.state.player;
+        const morphs = window.GameData.MORPHOLOGIES;
+
+        morphs.forEach((m, idx) => {
+            const card = document.createElement("button");
+            card.className = "morph-card" + (p.morphologyId === m.id ? " active" : "");
+            card.innerHTML = `
+                <div class="morph-icon">${m.icon}</div>
+                <div class="morph-name">${m.name}</div>
+            `;
+            card.title = m.desc;
+            card.addEventListener("click", () => {
+                p.morphologyId = m.id;
+                const countLabel = document.getElementById("morph-count-label");
+                if (countLabel) countLabel.textContent = `${idx + 1} / ${morphs.length} • ${m.desc}`;
+                window.GameCombat.recalcPlayerStats(p);
+                this.renderMorphologyGrid();
+                if (window.GameAudio) window.GameAudio.playSFX("click");
+            });
+            grid.appendChild(card);
+        });
+    },
+
+    renderPaletteGrid() {
+        const grid = document.getElementById("palette-grid");
+        if (!grid) return;
+        grid.innerHTML = "";
+        const p = this.state.player;
+
+        window.GameData.PALETTES.forEach((pal) => {
+            const btn = document.createElement("button");
+            btn.className = "palette-pill" + (p.paletteId === pal.id ? " active" : "");
+            btn.innerHTML = `<span class="pal-dot" style="background:${pal.body};border-color:${pal.core}"></span><span>${pal.name}</span>`;
+            btn.addEventListener("click", () => {
+                p.paletteId = pal.id;
+                this.renderPaletteGrid();
+                if (window.GameAudio) window.GameAudio.playSFX("click");
+            });
+            grid.appendChild(btn);
+        });
+    },
+
+    renderMouthGrid() {
+        const grid = document.getElementById("mouth-grid");
+        if (!grid) return;
+        grid.innerHTML = "";
+        const p = this.state.player;
+
+        window.GameData.MOUTHS.forEach((m) => {
+            const btn = document.createElement("button");
+            btn.className = "mouth-card" + (p.mouthId === m.id ? " active" : "");
+            btn.innerHTML = `
+                <div class="mouth-title">${m.name}</div>
+                <div class="mouth-skill">⚡ ${m.skillName}</div>
+                <div class="mouth-desc">${m.skillDesc}</div>
+            `;
+            btn.addEventListener("click", () => {
+                p.mouthId = m.id;
+                window.GameCombat.recalcPlayerStats(p);
+                this.renderMouthGrid();
+                if (window.GameAudio) window.GameAudio.playSFX("click");
+            });
+            grid.appendChild(btn);
+        });
+    },
+
+    renderSegmentSlotsUI() {
+        const slotsWrap = document.getElementById("segment-slots-grid");
+        const pickerWrap = document.getElementById("organ-picker-grid");
+        if (!slotsWrap || !pickerWrap) return;
+
+        const p = this.state.player;
+        slotsWrap.innerHTML = "";
+        pickerWrap.innerHTML = "";
+
+        for (let i = 1; i < p.segments.length; i++) {
+            const organId = p.segmentOrgans[i] || "none";
+            const organObj = window.GameData.SEGMENT_ORGANS.find(o => o.id === organId) || window.GameData.SEGMENT_ORGANS[0];
+            const slotBtn = document.createElement("button");
+            slotBtn.className = "seg-slot-btn" + (this.state.selectedSlotIndex === i ? " active" : "");
+            slotBtn.innerHTML = `<span>S${i}</span><strong>${organObj.icon}</strong>`;
+            slotBtn.addEventListener("click", () => {
+                this.state.selectedSlotIndex = i;
+                this.renderSegmentSlotsUI();
+            });
+            slotsWrap.appendChild(slotBtn);
+        }
+
+        window.GameData.SEGMENT_ORGANS.forEach((org) => {
+            const ob = document.createElement("button");
+            const curOrgan = p.segmentOrgans[this.state.selectedSlotIndex] || "none";
+            ob.className = "organ-choice-btn" + (curOrgan === org.id ? " active" : "");
+            ob.innerHTML = `<span>${org.icon} ${org.name}</span><small>${org.desc}</small>`;
+            ob.addEventListener("click", () => {
+                p.segmentOrgans[this.state.selectedSlotIndex] = org.id;
+                window.GameCombat.recalcPlayerStats(p);
+                this.renderSegmentSlotsUI();
+                if (window.GameAudio) window.GameAudio.playSFX("click");
+            });
+            pickerWrap.appendChild(ob);
+        });
+    },
+
+    openEditorModal(isMidGame) {
+        this.state.mode = "menu";
+        if (window.PortalSDK) window.PortalSDK.GameplayStop();
+        this.renderSegmentSlotsUI();
+        const btnStart = document.getElementById("btn-start-game");
+        if (btnStart) {
+            btnStart.textContent = isMidGame ? "🔥 RESUME BURROWING" : "🍏 HATCH INSIDE THE APPLE & BURROW";
+        }
+        document.getElementById("editor-modal").classList.remove("hidden");
+    },
+
+    // ------------------------------------------------------------------------
+    // 3. TRIGGER 3.8-SECOND STAGE TRANSITION CUTSCENE (APPLE FALL -> UNDERGROUND)
+    // ------------------------------------------------------------------------
+    triggerStageCompleteCutscene() {
+        const curIdx = this.state.stageIndex;
+        const cfg = window.GameData.STAGES[curIdx];
+        const nextIdx = Math.min(window.GameData.STAGES.length - 1, curIdx + 1);
+
+        this.state.mode = "cutscene";
+        this.state.cutscene = {
+            active: true,
+            progress: 0,
+            duration: 3.8,
+            fromStageIdx: curIdx,
+            toStageIdx: nextIdx,
+            type: cfg.cutscene.type,
+            title: cfg.cutscene.title,
+            caption: cfg.cutscene.caption,
+            nextTitle: cfg.cutscene.nextTitle
+        };
+
+        if (window.GameAudio) window.GameAudio.playSFX("evolve");
+    },
+
+    // ------------------------------------------------------------------------
+    // 4. UPDATE TOP & BOTTOM HUD BARS
+    // ------------------------------------------------------------------------
+    updateHUD() {
+        const p = this.state.player;
+        const cfg = window.GameData.STAGES[this.state.stageIndex] || window.GameData.STAGES[0];
+
+        const elName = document.getElementById("hud-name-lv");
+        if (elName) elName.textContent = `🐛 ${p.name} Lv.${p.level}`;
+
+        const elDepth = document.getElementById("hud-depth");
+        if (elDepth) elDepth.textContent = `🧭 ${this.state.currentDepthMeters}m`;
+
+        const pct = Math.min(100, Math.round((this.state.stageXP / cfg.targetXP) * 100));
+        const elStratum = document.getElementById("hud-stratum");
+        if (elStratum) elStratum.textContent = `${cfg.name} (${pct}%)`;
+
+        const elBuff = document.getElementById("hud-buff");
+        if (elBuff) {
+            if (p.buffTimer > 0) {
+                elBuff.style.display = "inline-flex";
+                elBuff.textContent = `✨ BUFF: ${p.buffName} (${p.buffTimer.toFixed(1)}s)`;
+            } else {
+                elBuff.style.display = "none";
+            }
+        }
+
+        const elScore = document.getElementById("hud-score");
+        if (elScore) elScore.textContent = `🏆 ${this.state.score}`;
+
+        const elHpFill = document.getElementById("hud-hp-fill");
+        const elHpText = document.getElementById("hud-hp-text");
+        if (elHpFill && elHpText) {
+            const hpPct = Math.max(0, Math.min(100, (p.hp / p.maxHp) * 100));
+            elHpFill.style.width = `${hpPct}%`;
+            elHpText.textContent = `${Math.ceil(p.hp)} / ${p.maxHp}`;
+        }
+
+        // Bottom Active Skill Banner
+        const mouth = window.GameData.MOUTHS.find(m => m.id === p.mouthId) || window.GameData.MOUTHS[0];
+        const sTitle = document.getElementById("skill-banner-title");
+        const sDesc = document.getElementById("skill-banner-desc");
+        const sCd = document.getElementById("skill-banner-cd");
+        if (sTitle) sTitle.textContent = `🔥 ${mouth.skillName}`;
+        if (sDesc) sDesc.textContent = mouth.skillDesc;
+        if (sCd) {
+            sCd.textContent = p.skillCooldown > 0
+                ? `COOLDOWN ${p.skillCooldown.toFixed(1)}s`
+                : "SPACE / RIGHT-CLICK / TAP";
+        }
+    },
+
+    // ------------------------------------------------------------------------
+    // 5. MAIN 60FPS GAME & CUTSCENE LOOP
+    // ------------------------------------------------------------------------
+    loop(timestamp) {
+        const dt = Math.min(0.05, (timestamp - this.lastTime) / 1000);
+        this.lastTime = timestamp;
+        this.elapsedTime += dt;
+
+        // Render live menu preview if modal is open
+        if (this.state.mode === "menu" && this.previewCtx && this.previewCanvas) {
+            const p = this.state.player;
+            window.GameRenderer.renderMenuPreview(
+                this.previewCtx,
+                this.previewCanvas,
+                p.paletteId,
+                p.morphologyId,
+                p.mouthId,
+                p.segmentOrgans,
+                this.elapsedTime
+            );
+        }
+
+        if (this.state.mode === "playing") {
+            window.GameCombat.updatePlayer(this.state, this.input, dt);
+            window.GameCombat.updateCombatAndEntities(this.state, dt);
+
+            if (this.state.player.hp <= 0) {
+                this.state.player.hp = 0;
+                this.state.mode = "gameover";
+                if (window.PortalSDK) window.PortalSDK.GameplayStop();
+                document.getElementById("gameover-modal").classList.remove("hidden");
+            }
+        } else if (this.state.mode === "cutscene") {
+            this.state.cutscene.progress += dt / this.state.cutscene.duration;
+            if (this.state.cutscene.progress >= 1.0) {
+                // Advance to next underground stratum!
+                const nextIdx = this.state.cutscene.toStageIdx;
+                this.state.stageXP = 0;
+                this.state.player.hp = this.state.player.maxHp;
+                window.GameCombat.initStageWorld(this.state, nextIdx);
+                this.state.mode = "playing";
+            }
+        }
+
+        // Draw World or Cutscene
+        if (this.state.mode === "cutscene") {
+            window.GameRenderer.renderStageCutscene(
+                this.ctx,
+                this.canvas,
+                this.state.cutscene,
+                this.state.player,
+                this.elapsedTime
+            );
+        } else {
+            window.GameRenderer.renderWorld(this.ctx, this.canvas, this.state, this.elapsedTime);
+        }
+
+        this.updateHUD();
+        requestAnimationFrame((ts) => this.loop(ts));
     }
-  } else {
-    document.getElementById('slot-picker-title').textContent = `SEGMENT ${state.selectedSlotIdx + 1} — CHOOSE SYMMETRICAL ORGAN PAIR (100% REFUND WHEN SWAPPING):`;
-    const curId = state.bodySlots[state.selectedSlotIdx];
-    const curOrgan = BODY_ORGANS.find(x => x.id === curId) || BODY_ORGANS[0];
-    for (const o of BODY_ORGANS) {
-      const isEq = curId === o.id;
-      const netCost = o.cost - curOrgan.cost;
-      const canBuy = !isEq && state.dna >= netCost;
-      const card = document.createElement('div');
-      card.className = `organ-card ${isEq ? 'equipped' : ''}`;
-      card.innerHTML = `
-        <div>
-          <div class="organ-top"><span class="organ-name">${o.name}</span><span class="organ-lvl">${isEq ? 'MOUNTED' : netCost <= 0 ? `REFUND +${-netCost}` : `🧬 ${netCost}`}</span></div>
-          <div class="organ-desc">${o.desc}</div>
-        </div>
-        <button class="btn ${isEq ? 'btn-secondary' : canBuy ? 'btn-green' : 'btn-secondary'}" style="width:100%; padding:7px; font-size:11px; ${(!canBuy && !isEq) ? 'opacity:0.5;' : ''}" ${canBuy ? `onclick="equipSegmentOrgan('${o.id}')"` : 'disabled'}>
-          ${isEq ? '✓ Mounted on Segment' : netCost <= 0 ? `Swap (+${-netCost} DNA)` : `Mount Organ (🧬 ${netCost})`}
-        </button>
-      `;
-      grid.appendChild(card);
-    }
-  }
+};
 
-  document.getElementById('pattern-btns').innerHTML = PATTERNS.map(pt =>
-    `<button class="btn btn-chip ${state.pattern === pt ? 'active' : ''}" onclick="state.pattern='${pt}';sfx.click();renderEditorUI()">${pt}</button>`
-  ).join('');
-  document.getElementById('eye-btns').innerHTML = EYE_STYLES.map(ey =>
-    `<button class="btn btn-chip ${state.eyes === ey.id ? 'active' : ''}" onclick="state.eyes='${ey.id}';sfx.click();renderEditorUI()">${ey.name}</button>`
-  ).join('');
-  document.getElementById('color-btns').innerHTML = PALETTES.map((pl, idx) =>
-    `<button class="btn btn-chip ${state.paletteIdx === idx ? 'active' : ''}" style="border-left:4px solid ${pl.body}" onclick="state.paletteIdx=${idx};sfx.click();renderEditorUI()">${pl.name}</button>`
-  ).join('');
-}
-
-function updateHud() {
-  const st = STAGES[state.stageIdx];
-  document.getElementById('stage-name').textContent = st.name;
-  document.getElementById('mass-text').textContent = `${Math.floor(player.mass)} / ${st.nextMass} Mass`;
-  const pct = Math.min(100, Math.max(4, ((player.mass - st.minMass) / (st.nextMass - st.minMass)) * 100));
-  document.getElementById('evo-bar').style.width = `${pct}%`;
-  document.getElementById('hp-bar').style.width = `${Math.max(0, (player.hp / player.maxHp) * 100)}%`;
-  document.getElementById('stam-bar').style.width = `${Math.max(0, (player.stamina / player.maxStamina) * 100)}%`;
-  document.getElementById('dna-text').textContent = state.dna;
-
-  const badge = state.lineage === 'carnivore' ? '🥩 CARNIVORE (L-CLICK: LUNGE)' : state.lineage === 'herbivore' ? '🧪 SPITTER (L-CLICK: ACID BOLT)' : '⚡ OMNIVORE (L-CLICK: HARPOON)';
-  document.getElementById('class-badge').textContent = badge;
-
-  const ready = state.dna >= 16 ? Math.floor(state.dna / 18) : 0;
-  document.getElementById('parts-ready').textContent = ready;
-  const btn = document.getElementById('evolve-btn');
-  if (ready > 0) btn.classList.add('pulse'); else btn.classList.remove('pulse');
-}
-
-function respawnCell() {
-  sfx.click();
-  document.getElementById('death-modal').classList.remove('open');
-  const st = STAGES[state.stageIdx];
-  player.mass = Math.max(st.minMass + 2, player.mass * 0.75);
-  player.hp = player.maxHp; player.invuln = 3.5;
-  state.paused = false; updateHud(); cgStart();
-}
-
-function continueEndless() {
-  sfx.click();
-  document.getElementById('victory-modal').classList.remove('open');
-  state.paused = false; cgStart();
-}
-
-function newLineage() {
-  sfx.levelUp(); cgHappy();
-  state.dnaMult += 0.5; state.dna += 80;
-  document.getElementById('victory-modal').classList.remove('open');
-  document.getElementById('title-modal').classList.add('open');
-}
-
-let bannerTimer = null;
-function showBanner(msg) {
-  const b = document.getElementById('banner');
-  b.textContent = msg; b.style.opacity = '1';
-  clearTimeout(bannerTimer);
-  bannerTimer = setTimeout(() => b.style.opacity = '0', 3200);
-}
-
-let lastTime = performance.now();
-function loop(now) {
-  requestAnimationFrame(loop);
-  const dt = Math.min(0.05, (now - lastTime) / 1000);
-  lastTime = now;
-  const t = now / 1000;
-
-  if (adCooldown > 0) {
-    adCooldown = Math.max(0, adCooldown - dt);
-    const adBtn = document.getElementById('ad-dna-btn');
-    adBtn.textContent = adCooldown > 0 ? `⏳ Ad (${Math.ceil(adCooldown)}s)` : '🎬 +60 DNA (Ad)';
-  }
-
-  if (document.getElementById('editor-modal').classList.contains('open')) {
-    const pCanvas = document.getElementById('preview-canvas');
-    const pCtx = pCanvas.getContext('2d');
-    pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
-    const segs = state.bodySlots.length + 1;
-    const pSpine = [];
-    const baseR = Math.max(15, Math.min(26, 175 / (segs + 1)));
-    const sp = baseR * 0.92;
-    const startX = pCanvas.width * 0.5 + ((segs - 1) * sp) * 0.45;
-    for (let i = 0; i < segs; i++) {
-      pSpine.push({ x: startX - i * sp, y: pCanvas.height * 0.5 + Math.sin(t * 5 - i * 0.7) * 5, r: baseR });
-    }
-    drawSmoothOrganism(pCtx, pSpine, 0, PALETTES[state.paletteIdx], state.pattern, state.widths, state.eyes, state.headMouth, state.headTier, state.bodySlots, t, true, null, Math.sin(t * 4) * 0.5 + 0.5, '', state.selectedSlotIdx, false);
-    return;
-  }
-
-  if (!state.inGame || state.paused) {
-    if (!state.inGame) renderOcean(t, dt, true, null);
-    return;
-  }
-
-  const activeBoss = updateSimulation(dt);
-  renderOcean(t, dt, false, activeBoss);
-}
-requestAnimationFrame(loop);
+window.addEventListener("DOMContentLoaded", () => {
+    window.GameMain.init();
+});
