@@ -1,5 +1,5 @@
 // ============================================================================
-// SPORELING v5.1: DNA EVOLUTION SHOP, OBJECTIVE HUD & 60FPS CONTROLLER
+// SPORELING v5.2: ANTI-STUCK WASD CONTROLLER, STAGE-GATED DNA SHOP & MAIN LOOP
 // File: js/5-editor-main.js — PART 1 OF 2 (PASTE THIS FIRST)
 // ============================================================================
 
@@ -13,7 +13,10 @@ window.GameMain = {
 
     input: {
         keys: {},
+        lastHoriz: 0,
+        lastVert: 0,
         pointerActive: false,
+        pointerDownTime: 0,
         pointerScreenX: 0,
         pointerScreenY: 0,
         pointerWorldX: 0,
@@ -36,6 +39,7 @@ window.GameMain = {
         projectiles: [],
         particles: [],
         popups: [],
+        slashEffects: [],
         bossSpawned: false,
         harpoon: { active: false, x: 0, y: 0, timer: 0 },
         camera: { x: 0, y: 0, zoom: 1.0 },
@@ -55,18 +59,17 @@ window.GameMain = {
             name: "Apple Burrower",
             level: 1,
             xp: 0,
-            xpToNext: 75,
-            dna: 30, // Starter DNA so you can buy your first organ or save for Thorn Piercer!
+            xpToNext: 80,
+            dna: 25,
             upgradeCount: 0,
             combatPowerTier: 1,
-            hp: 100,
-            maxHp: 100,
-            hpRegen: 1.2,
-            biteDmg: 16,
-            moveSpeed: 154,
+            hp: 110,
+            maxHp: 110,
+            hpRegen: 1.5,
+            biteDmg: 18,
+            moveSpeed: 165,
             drillPower: 1.0,
             armorReduction: 0,
-            dnaHarvestMult: 1.0,
             baseRadius: 16,
             x: 500,
             y: 500,
@@ -89,6 +92,7 @@ window.GameMain = {
             biteTimer: 0,
             buffTimer: 0,
             hazardTimer: 0,
+            invulnTimer: 0,
             buffName: "",
             buffType: ""
         }
@@ -109,7 +113,7 @@ window.GameMain = {
         if (window.GameAudio) window.GameAudio.init();
 
         this.bindInputs();
-        window.GameCombat.recalcPlayerStats(this.state.player);
+        window.GameCombat.recalcPlayerStats(this.state.player, this.state.stageIndex);
         this.buildCustomizerUI();
         window.GameCombat.initStageWorld(this.state, 0);
 
@@ -123,21 +127,64 @@ window.GameMain = {
         this.canvas.height = window.innerHeight;
     },
 
+    clearAllInputs() {
+        this.input.keys = {};
+        this.input.lastHoriz = 0;
+        this.input.lastVert = 0;
+        this.input.pointerActive = false;
+    },
+
     // ------------------------------------------------------------------------
-    // 1. HYBRID CONTROLS: WASD / ARROWS + SPACE + MOBILE TOUCH / MOUSE DRAG
+    // 1. BULLETPROOF WASD CONTROLLER (NEVER GETS STUCK ON 'A'!)
     // ------------------------------------------------------------------------
     bindInputs() {
+        const sync cleanAxes = () => {
+            const k = this.input.keys;
+            const left = !!(k.KeyA || k.ArrowLeft);
+            const right = !!(k.KeyD || k.ArrowRight);
+            const up = !!(k.KeyW || k.ArrowUp);
+            const down = !!(k.KeyS || k.ArrowDown);
+
+            // Sync legacy single-letter properties for GameCombat.updatePlayer
+            k.a = left && (!right || this.input.lastHoriz === -1);
+            k.d = right && (!left || this.input.lastHoriz === 1);
+            k.w = up && (!down || this.input.lastVert === -1);
+            k.s = down && (!up || this.input.lastVert === 1);
+        };
+
         window.addEventListener("keydown", (e) => {
             if (document.activeElement && document.activeElement.tagName === "INPUT") return;
 
-            const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-            this.input.keys[k] = true;
+            const code = e.code;
+            const keyLower = e.key.length === 1 ? e.key.toLowerCase() : e.key;
 
-            if (e.code === "Space" && this.state.mode === "playing") {
+            if (code === "KeyA" || code === "ArrowLeft" || keyLower === "a") {
+                this.input.keys.KeyA = true;
+                this.input.lastHoriz = -1;
+            }
+            if (code === "KeyD" || code === "ArrowRight" || keyLower === "d") {
+                this.input.keys.KeyD = true;
+                this.input.lastHoriz = 1;
+            }
+            if (code === "KeyW" || code === "ArrowUp" || keyLower === "w") {
+                this.input.keys.KeyW = true;
+                this.input.lastVert = -1;
+            }
+            if (code === "KeyS" || code === "ArrowDown" || keyLower === "s") {
+                this.input.keys.KeyS = true;
+                this.input.lastVert = 1;
+            }
+            syncCleanAxes();
+
+            if (code === "Space" && this.state.mode === "playing") {
                 e.preventDefault();
                 window.GameCombat.triggerActiveSkill(this.state);
             }
-            if ((k === "e" || k === "c") && (this.state.mode === "playing" || this.state.mode === "menu")) {
+            if ((code === "KeyF" || keyLower === "f") && this.state.mode === "playing") {
+                e.preventDefault();
+                this.triggerManualBiteLunge();
+            }
+            if ((code === "KeyE" || keyLower === "e" || code === "KeyC") && (this.state.mode === "playing" || this.state.mode === "menu")) {
                 e.preventDefault();
                 if (this.state.mode === "playing") {
                     this.openEditorModal(true);
@@ -148,8 +195,31 @@ window.GameMain = {
         });
 
         window.addEventListener("keyup", (e) => {
-            const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-            this.input.keys[k] = false;
+            const code = e.code;
+            const keyLower = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+
+            if (code === "KeyA" || code === "ArrowLeft" || keyLower === "a") {
+                this.input.keys.KeyA = false;
+                if (this.input.keys.KeyD) this.input.lastHoriz = 1;
+            }
+            if (code === "KeyD" || code === "ArrowRight" || keyLower === "d") {
+                this.input.keys.KeyD = false;
+                if (this.input.keys.KeyA) this.input.lastHoriz = -1;
+            }
+            if (code === "KeyW" || code === "ArrowUp" || keyLower === "w") {
+                this.input.keys.KeyW = false;
+                if (this.input.keys.KeyS) this.input.lastVert = 1;
+            }
+            if (code === "KeyS" || code === "ArrowDown" || keyLower === "s") {
+                this.input.keys.KeyS = false;
+                if (this.input.keys.KeyW) this.input.lastVert = -1;
+            }
+            syncCleanAxes();
+        });
+
+        window.addEventListener("blur", () => this.clearAllInputs());
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden) this.clearAllInputs();
         });
 
         const updatePointer = (clientX, clientY) => {
@@ -167,8 +237,11 @@ window.GameMain = {
                 window.GameCombat.triggerActiveSkill(this.state);
                 return;
             }
-            this.input.pointerActive = true;
             updatePointer(e.clientX, e.clientY);
+            this.input.pointerDownTime = performance.now();
+            this.input.pointerActive = true;
+            // Instant Active Jaw Snap on Left-Click!
+            this.triggerManualBiteLunge();
         });
 
         window.addEventListener("pointermove", (e) => {
@@ -212,8 +285,27 @@ window.GameMain = {
         }
     },
 
-    // ------------------------------------------------------------------------
-    // 2. DNA EVOLUTION SHOP & MORPHOLOGY / ORGAN CUSTOMIZER UI
+    // Active Left-Click / [F] Mandible Snap Lunge!
+    triggerManualBiteLunge() {
+        const p = this.state.player;
+        if (p.biteTimer > 0.08) return;
+        p.biteTimer = 0; // Reset bite timer so jaws snap immediately
+
+        const jawX = p.x + Math.cos(p.angle) * (p.baseRadius + 24);
+        const jawY = p.y + Math.sin(p.angle) * (p.baseRadius + 24);
+        if (!this.state.slashEffects) this.state.slashEffects = [];
+        this.state.slashEffects.push({
+            x: jawX,
+            y: jawY,
+            angle: p.angle,
+            r: p.baseRadius + 24,
+            color: "#fbbf24",
+            life: 0.20,
+            maxLife: 0.20
+        });
+        if (window.GameAudio) window.GameAudio.playSFX("eat");
+    },// ------------------------------------------------------------------------
+    // 2. STAGE-GATED DNA EVOLUTION SHOP & SEGMENT CUSTOMIZER
     // ------------------------------------------------------------------------
     buildCustomizerUI() {
         const p = this.state.player;
@@ -237,28 +329,26 @@ window.GameMain = {
             });
         }
 
-        // Inject Live DNA Wallet & Combat Power Banner into Modal if not present
         const modalCard = document.querySelector(".burrow-modal-card");
         const previewCanvas = document.getElementById("preview-canvas");
         if (modalCard && previewCanvas && !document.getElementById("modal-dna-banner")) {
             const banner = document.createElement("div");
             banner.id = "modal-dna-banner";
-            banner.style.cssText = "display:flex;justify-content:space-between;align-items:center;background:rgba(16,185,129,0.16);border:1.5px solid #10b981;border-radius:10px;padding:8px 12px;margin-bottom:10px;font-size:12px;font-weight:800;color:#ecfdf5;";
+            banner.style.cssText = "display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;background:rgba(16,185,129,0.16);border:1.5px solid #10b981;border-radius:10px;padding:8px 12px;margin-bottom:10px;font-size:12px;font-weight:800;color:#ecfdf5;";
             modalCard.insertBefore(banner, previewCanvas.nextSibling);
         }
 
         this.refreshModalAll();
 
-        // Rewarded Ad Boost Button (+120 DNA + 150 XP)
+        // Rewarded Ad Boost Button (+45 DNA & +90 XP — balanced so it doesn't break Stage 1!)
         const btnAdBoost = document.getElementById("btn-ad-boost");
         if (btnAdBoost) {
-            btnAdBoost.textContent = "🎁 Watch Short Ad: +120 🧬 DNA & +150 Evolution XP";
+            btnAdBoost.textContent = "🎁 Watch Short Ad: +45 🧬 DNA & +90 Evolution XP";
             btnAdBoost.addEventListener("click", () => {
                 if (!window.PortalSDK) return;
                 window.PortalSDK.requestRewardedAd(() => {
-                    p.dna += 120;
-                    window.GameCombat.grantXP(this.state, 150);
-                    window.GameCombat.recalcPlayerStats(p);
+                    p.dna += 45;
+                    window.GameCombat.grantXP(this.state, 90);
                     this.refreshModalAll();
                     if (window.GameAudio) window.GameAudio.playSFX("evolve");
                 });
@@ -276,8 +366,9 @@ window.GameMain = {
                 if (!window.PortalSDK) return;
                 window.PortalSDK.requestRewardedAd(() => {
                     p.hp = p.maxHp;
-                    p.dna += 60;
-                    p.dashTimer = 1.5;
+                    p.dna += 30;
+                    p.invulnTimer = 2.0;
+                    this.clearAllInputs();
                     document.getElementById("gameover-modal").classList.add("hidden");
                     this.state.mode = "playing";
                     window.PortalSDK.GameplayStart();
@@ -289,23 +380,30 @@ window.GameMain = {
         if (btnRetryStage) {
             btnRetryStage.addEventListener("click", () => {
                 p.hp = p.maxHp;
+                p.invulnTimer = 1.5;
+                this.clearAllInputs();
                 window.GameCombat.initStageWorld(this.state, this.state.stageIndex);
                 document.getElementById("gameover-modal").classList.add("hidden");
                 this.state.mode = "playing";
                 if (window.PortalSDK) window.PortalSDK.GameplayStart();
             });
         }
-    },refreshModalAll() {
+    },
+
+    refreshModalAll() {
         const p = this.state.player;
-        window.GameCombat.recalcPlayerStats(p);
+        window.GameCombat.recalcPlayerStats(p, this.state.stageIndex);
 
         const banner = document.getElementById("modal-dna-banner");
         if (banner) {
             const cfg = window.GameData.STAGES[this.state.stageIndex] || window.GameData.STAGES[0];
+            const maxStageTier = window.GameCombat.getStageMaxTier
+                ? window.GameCombat.getStageMaxTier(this.state.stageIndex)
+                : 10;
             banner.innerHTML = `
-                <span>🧬 DNA AVAILABLE: <strong style="color:#34d399;font-size:14px;">${p.dna}</strong></span>
-                <span>⚔️ Bite: <strong style="color:#fbbf24">${p.biteDmg}</strong> • ❤️ HP: <strong>${p.maxHp}</strong> • 🛡️ Tier: <strong>${p.combatPowerTier}</strong></span>
-                <span>🎯 Stage Upgrades: <strong style="color:${p.upgradeCount >= cfg.reqUpgrades ? '#34d399' : '#f87171'}">${p.upgradeCount}/${cfg.reqUpgrades}</strong></span>
+                <span>🧬 DNA: <strong style="color:#34d399;font-size:14px;">${p.dna}</strong></span>
+                <span>⚔️ Bite: <strong style="color:#fbbf24">${p.biteDmg}</strong> • ❤️ HP: <strong>${p.maxHp}</strong> • 🛡️ Tier: <strong>${p.combatPowerTier}/${maxStageTier}</strong></span>
+                <span>🎯 Boss Goal: <strong style="color:${p.upgradeCount >= cfg.reqUpgrades ? '#34d399' : '#f87171'}">${p.upgradeCount}/${cfg.reqUpgrades} Upgrades</strong></span>
             `;
         }
 
@@ -321,23 +419,33 @@ window.GameMain = {
         grid.innerHTML = "";
         const p = this.state.player;
         const morphs = window.GameData.MORPHOLOGIES;
+        const maxStageTier = window.GameCombat.getStageMaxTier
+            ? window.GameCombat.getStageMaxTier(this.state.stageIndex)
+            : 10;
 
-        morphs.forEach((m, idx) => {
+        morphs.forEach((m) => {
             const isUnlocked = p.unlockedMorphologies.includes(m.id) || m.dnaCost === 0;
             const isSelected = p.morphologyId === m.id;
-            const canAfford = p.dna >= m.dnaCost;
+            const isStageLocked = m.tier > maxStageTier;
+            const reqStageNum = Math.max(1, Math.ceil((m.tier - 1) / 2));
+            const canAfford = !isStageLocked && p.dna >= m.dnaCost;
 
             const card = document.createElement("button");
             card.className = "morph-card" + (isSelected ? " active" : "");
-            if (!isUnlocked && !canAfford) {
-                card.style.opacity = "0.55";
+            if (!isUnlocked && (!canAfford || isStageLocked)) {
+                card.style.opacity = "0.48";
             }
 
-            const statusBadge = isSelected
-                ? `<div style="font-size:9px;color:#34d399;font-weight:800;">✓ EQUIPPED</div>`
-                : (isUnlocked
-                    ? `<div style="font-size:9px;color:#93c5fd;font-weight:800;">UNLOCKED</div>`
-                    : `<div style="font-size:9px;color:${canAfford ? '#fbbf24' : '#f87171'};font-weight:800;">🔒 ${m.dnaCost} 🧬</div>`);
+            let statusBadge = "";
+            if (isSelected) {
+                statusBadge = `<div style="font-size:9px;color:#34d399;font-weight:800;">✓ EQUIPPED</div>`;
+            } else if (isUnlocked) {
+                statusBadge = `<div style="font-size:9px;color:#93c5fd;font-weight:800;">UNLOCKED</div>`;
+            } else if (isStageLocked) {
+                statusBadge = `<div style="font-size:9px;color:#94a3b8;font-weight:800;">🔒 STAGE ${reqStageNum}+</div>`;
+            } else {
+                statusBadge = `<div style="font-size:9px;color:${canAfford ? '#fbbf24' : '#f87171'};font-weight:800;">🔒 ${m.dnaCost} 🧬</div>`;
+            }
 
             card.innerHTML = `
                 <div class="morph-icon">${m.icon}</div>
@@ -347,22 +455,26 @@ window.GameMain = {
             card.title = `${m.name} (Tier ${m.tier}): ${m.desc}`;
 
             card.addEventListener("click", () => {
+                const countLabel = document.getElementById("morph-count-label");
                 if (isUnlocked) {
                     p.morphologyId = m.id;
+                } else if (isStageLocked) {
+                    if (countLabel) {
+                        countLabel.innerHTML = `<span style="color:#fbbf24">🔒 Reach Stage ${reqStageNum} underground to evolve ${m.name} (Tier ${m.tier})!</span>`;
+                    }
+                    return;
                 } else if (p.dna >= m.dnaCost) {
                     p.dna -= m.dnaCost;
                     p.unlockedMorphologies.push(m.id);
                     p.morphologyId = m.id;
                     if (window.GameAudio) window.GameAudio.playSFX("evolve");
                 } else {
-                    const countLabel = document.getElementById("morph-count-label");
                     if (countLabel) {
-                        countLabel.innerHTML = `<span style="color:#f87171">Need ${m.dnaCost} 🧬 DNA to unlock ${m.name}! (Eat pulp/bugs)</span>`;
+                        countLabel.innerHTML = `<span style="color:#f87171">Need ${m.dnaCost} 🧬 DNA to unlock ${m.name}! (Eat pulp & hunt bugs)</span>`;
                     }
                     return;
                 }
 
-                const countLabel = document.getElementById("morph-count-label");
                 if (countLabel) countLabel.textContent = `Tier ${m.tier}/${morphs.length} • ${m.desc}`;
                 this.refreshModalAll();
                 if (window.GameAudio) window.GameAudio.playSFX("click");
@@ -458,7 +570,6 @@ window.GameMain = {
                 p.dna -= cost;
                 p.segmentOrgans[this.state.selectedSlotIndex] = org.id;
 
-                // Automatically move selection to the next empty segment slot for fast upgrading!
                 for (let next = 1; next < p.segments.length; next++) {
                     if (!p.segmentOrgans[next] || p.segmentOrgans[next] === "none") {
                         this.state.selectedSlotIndex = next;
@@ -474,6 +585,7 @@ window.GameMain = {
     },
 
     openEditorModal(isMidGame) {
+        this.clearAllInputs(); // Prevents 'A' or any movement key from getting stuck!
         this.state.mode = "menu";
         if (window.PortalSDK) window.PortalSDK.GameplayStop();
         this.refreshModalAll();
@@ -485,6 +597,7 @@ window.GameMain = {
     },
 
     closeEditorModal() {
+        this.clearAllInputs(); // Clears all held keys when resuming gameplay!
         if (window.GameAudio) {
             window.GameAudio.resumeContext();
             window.GameAudio.playSFX("evolve");
@@ -495,6 +608,7 @@ window.GameMain = {
     },
 
     triggerStageCompleteCutscene() {
+        this.clearAllInputs();
         const curIdx = this.state.stageIndex;
         const cfg = window.GameData.STAGES[curIdx];
         const nextIdx = Math.min(window.GameData.STAGES.length - 1, curIdx + 1);
@@ -514,15 +628,15 @@ window.GameMain = {
         if (window.GameAudio) window.GameAudio.playSFX("evolve");
     },
 
-    // ------------------------------------------------------------------------
-    // 3. UPDATE TOP HUD WITH DNA COUNTER & 3-PART BOSS OBJECTIVE CHECKLIST
-    // ------------------------------------------------------------------------
     updateHUD() {
         const p = this.state.player;
         const cfg = window.GameData.STAGES[this.state.stageIndex] || window.GameData.STAGES[0];
+        const maxStageTier = window.GameCombat.getStageMaxTier
+            ? window.GameCombat.getStageMaxTier(this.state.stageIndex)
+            : 10;
 
         const elName = document.getElementById("hud-name-lv");
-        if (elName) elName.textContent = `🐛 ${p.name} Lv.${p.level} (Tier ${p.combatPowerTier})`;
+        if (elName) elName.textContent = `🐛 ${p.name} Lv.${p.level} (Tier ${p.combatPowerTier}/${maxStageTier})`;
 
         const elDepth = document.getElementById("hud-depth");
         if (elDepth) elDepth.textContent = `🧬 ${p.dna} DNA • 🧭 ${this.state.currentDepthMeters}m`;
@@ -581,7 +695,7 @@ window.GameMain = {
         if (sCd) {
             sCd.textContent = p.skillCooldown > 0
                 ? `COOLDOWN ${p.skillCooldown.toFixed(1)}s`
-                : "SPACE / RIGHT-CLICK / TAP";
+                : "SPACE / RIGHT-CLICK / [F] BITE";
         }
     },
 
@@ -609,6 +723,7 @@ window.GameMain = {
 
             if (this.state.player.hp <= 0) {
                 this.state.player.hp = 0;
+                this.clearAllInputs();
                 this.state.mode = "gameover";
                 if (window.PortalSDK) window.PortalSDK.GameplayStop();
                 document.getElementById("gameover-modal").classList.remove("hidden");
@@ -618,6 +733,7 @@ window.GameMain = {
             if (this.state.cutscene.progress >= 1.0) {
                 const nextIdx = this.state.cutscene.toStageIdx;
                 this.state.player.hp = this.state.player.maxHp;
+                window.GameCombat.recalcPlayerStats(this.state.player, nextIdx);
                 window.GameCombat.initStageWorld(this.state, nextIdx);
                 this.state.mode = "playing";
             }
