@@ -1,5 +1,5 @@
 // ============================================================================
-// SPORELING v5.2: ANTI-STUCK WASD CONTROLLER, STAGE-GATED DNA SHOP & MAIN LOOP
+// SPORELING v5.3: AUTO-SAVE, COMBO DOPAMINE HUD, ANTI-STUCK WASD & MAIN LOOP
 // File: js/5-editor-main.js — PART 1 OF 2 (PASTE THIS FIRST)
 // ============================================================================
 
@@ -10,6 +10,7 @@ window.GameMain = {
     previewCtx: null,
     lastTime: 0,
     elapsedTime: 0,
+    saveKey: "deep_burrow_v53_save",
 
     input: {
         keys: {},
@@ -29,7 +30,10 @@ window.GameMain = {
         stageXP: 0,
         stageKills: 0,
         currentDepthMeters: 0,
+        bestDepthMeters: 0,
         score: 0,
+        comboCount: 0,
+        comboTimer: 0,
         gridCols: 44,
         gridRows: 44,
         tileSize: 48,
@@ -42,7 +46,7 @@ window.GameMain = {
         slashEffects: [],
         bossSpawned: false,
         harpoon: { active: false, x: 0, y: 0, timer: 0 },
-        camera: { x: 0, y: 0, zoom: 1.0 },
+        camera: { x: 0, y: 0, zoom: 1.0, shake: 0 },
         cutscene: {
             active: false,
             progress: 0,
@@ -112,13 +116,51 @@ window.GameMain = {
         if (window.PortalSDK) window.PortalSDK.init();
         if (window.GameAudio) window.GameAudio.init();
 
+        this.loadSavedProgress();
         this.bindInputs();
         window.GameCombat.recalcPlayerStats(this.state.player, this.state.stageIndex);
         this.buildCustomizerUI();
-        window.GameCombat.initStageWorld(this.state, 0);
+        window.GameCombat.initStageWorld(this.state, this.state.stageIndex);
 
         this.lastTime = performance.now();
         requestAnimationFrame((ts) => this.loop(ts));
+    },
+
+    saveProgress() {
+        try {
+            const p = this.state.player;
+            const data = {
+                name: p.name,
+                paletteId: p.paletteId,
+                morphologyId: p.morphologyId,
+                unlockedMorphologies: p.unlockedMorphologies,
+                mouthId: p.mouthId,
+                bestDepthMeters: Math.max(this.state.bestDepthMeters || 0, this.state.currentDepthMeters || 0)
+            };
+            this.state.bestDepthMeters = data.bestDepthMeters;
+            localStorage.setItem(this.saveKey, JSON.stringify(data));
+        } catch (e) {}
+    },
+
+    loadSavedProgress() {
+        try {
+            const raw = localStorage.getItem(this.saveKey);
+            if (!raw) return;
+            const data = JSON.parse(raw);
+            const p = this.state.player;
+            if (data.name) p.name = data.name;
+            if (data.paletteId) p.paletteId = data.paletteId;
+            if (Array.isArray(data.unlockedMorphologies) && data.unlockedMorphologies.length) {
+                p.unlockedMorphologies = data.unlockedMorphologies;
+            }
+            if (data.morphologyId && p.unlockedMorphologies.includes(data.morphologyId)) {
+                p.morphologyId = data.morphologyId;
+            }
+            if (data.mouthId) p.mouthId = data.mouthId;
+            if (typeof data.bestDepthMeters === "number") {
+                this.state.bestDepthMeters = data.bestDepthMeters;
+            }
+        } catch (e) {}
     },
 
     resize() {
@@ -135,17 +177,16 @@ window.GameMain = {
     },
 
     // ------------------------------------------------------------------------
-    // 1. BULLETPROOF WASD CONTROLLER (NEVER GETS STUCK ON 'A'!)
+    // 1. BULLETPROOF WASD CONTROLLER (FIXED SYNTAX & ZERO STUCK KEYS!)
     // ------------------------------------------------------------------------
     bindInputs() {
-        const sync cleanAxes = () => {
+        const syncCleanAxes = () => {
             const k = this.input.keys;
             const left = !!(k.KeyA || k.ArrowLeft);
             const right = !!(k.KeyD || k.ArrowRight);
             const up = !!(k.KeyW || k.ArrowUp);
             const down = !!(k.KeyS || k.ArrowDown);
 
-            // Sync legacy single-letter properties for GameCombat.updatePlayer
             k.a = left && (!right || this.input.lastHoriz === -1);
             k.d = right && (!left || this.input.lastHoriz === 1);
             k.w = up && (!down || this.input.lastVert === -1);
@@ -240,7 +281,6 @@ window.GameMain = {
             updatePointer(e.clientX, e.clientY);
             this.input.pointerDownTime = performance.now();
             this.input.pointerActive = true;
-            // Instant Active Jaw Snap on Left-Click!
             this.triggerManualBiteLunge();
         });
 
@@ -285,11 +325,10 @@ window.GameMain = {
         }
     },
 
-    // Active Left-Click / [F] Mandible Snap Lunge!
     triggerManualBiteLunge() {
         const p = this.state.player;
         if (p.biteTimer > 0.08) return;
-        p.biteTimer = 0; // Reset bite timer so jaws snap immediately
+        p.biteTimer = 0;
 
         const jawX = p.x + Math.cos(p.angle) * (p.baseRadius + 24);
         const jawY = p.y + Math.sin(p.angle) * (p.baseRadius + 24);
@@ -300,12 +339,13 @@ window.GameMain = {
             angle: p.angle,
             r: p.baseRadius + 24,
             color: "#fbbf24",
-            life: 0.20,
-            maxLife: 0.20
+            life: 0.22,
+            maxLife: 0.22
         });
+        this.state.camera.shake = Math.max(this.state.camera.shake || 0, 4);
         if (window.GameAudio) window.GameAudio.playSFX("eat");
     },// ------------------------------------------------------------------------
-    // 2. STAGE-GATED DNA EVOLUTION SHOP & SEGMENT CUSTOMIZER
+    // 2. STAGE-GATED DNA EVOLUTION SHOP, AUTO-SAVE & SEGMENT CUSTOMIZER
     // ------------------------------------------------------------------------
     buildCustomizerUI() {
         const p = this.state.player;
@@ -315,6 +355,7 @@ window.GameMain = {
             nameInput.value = p.name;
             nameInput.addEventListener("input", (e) => {
                 p.name = e.target.value.trim() || "Shadow Burrower";
+                this.saveProgress();
             });
         }
 
@@ -325,6 +366,7 @@ window.GameMain = {
                 const pick = list[Math.floor(Math.random() * list.length)];
                 p.name = pick;
                 if (nameInput) nameInput.value = pick;
+                this.saveProgress();
                 if (window.GameAudio) window.GameAudio.playSFX("click");
             });
         }
@@ -340,7 +382,6 @@ window.GameMain = {
 
         this.refreshModalAll();
 
-        // Rewarded Ad Boost Button (+45 DNA & +90 XP — balanced so it doesn't break Stage 1!)
         const btnAdBoost = document.getElementById("btn-ad-boost");
         if (btnAdBoost) {
             btnAdBoost.textContent = "🎁 Watch Short Ad: +45 🧬 DNA & +90 Evolution XP";
@@ -467,6 +508,7 @@ window.GameMain = {
                     p.dna -= m.dnaCost;
                     p.unlockedMorphologies.push(m.id);
                     p.morphologyId = m.id;
+                    this.saveProgress();
                     if (window.GameAudio) window.GameAudio.playSFX("evolve");
                 } else {
                     if (countLabel) {
@@ -475,6 +517,7 @@ window.GameMain = {
                     return;
                 }
 
+                this.saveProgress();
                 if (countLabel) countLabel.textContent = `Tier ${m.tier}/${morphs.length} • ${m.desc}`;
                 this.refreshModalAll();
                 if (window.GameAudio) window.GameAudio.playSFX("click");
@@ -496,6 +539,7 @@ window.GameMain = {
             btn.innerHTML = `<span class="pal-dot" style="background:${pal.body};border-color:${pal.core}"></span><span>${pal.name}</span>`;
             btn.addEventListener("click", () => {
                 p.paletteId = pal.id;
+                this.saveProgress();
                 this.renderPaletteGrid();
                 if (window.GameAudio) window.GameAudio.playSFX("click");
             });
@@ -519,6 +563,7 @@ window.GameMain = {
             `;
             btn.addEventListener("click", () => {
                 p.mouthId = m.id;
+                this.saveProgress();
                 this.refreshModalAll();
                 if (window.GameAudio) window.GameAudio.playSFX("click");
             });
@@ -585,7 +630,7 @@ window.GameMain = {
     },
 
     openEditorModal(isMidGame) {
-        this.clearAllInputs(); // Prevents 'A' or any movement key from getting stuck!
+        this.clearAllInputs();
         this.state.mode = "menu";
         if (window.PortalSDK) window.PortalSDK.GameplayStop();
         this.refreshModalAll();
@@ -597,7 +642,8 @@ window.GameMain = {
     },
 
     closeEditorModal() {
-        this.clearAllInputs(); // Clears all held keys when resuming gameplay!
+        this.clearAllInputs();
+        this.saveProgress();
         if (window.GameAudio) {
             window.GameAudio.resumeContext();
             window.GameAudio.playSFX("evolve");
@@ -609,6 +655,7 @@ window.GameMain = {
 
     triggerStageCompleteCutscene() {
         this.clearAllInputs();
+        this.saveProgress();
         const curIdx = this.state.stageIndex;
         const cfg = window.GameData.STAGES[curIdx];
         const nextIdx = Math.min(window.GameData.STAGES.length - 1, curIdx + 1);
@@ -635,11 +682,15 @@ window.GameMain = {
             ? window.GameCombat.getStageMaxTier(this.state.stageIndex)
             : 10;
 
+        if (this.state.currentDepthMeters > (this.state.bestDepthMeters || 0)) {
+            this.state.bestDepthMeters = this.state.currentDepthMeters;
+        }
+
         const elName = document.getElementById("hud-name-lv");
         if (elName) elName.textContent = `🐛 ${p.name} Lv.${p.level} (Tier ${p.combatPowerTier}/${maxStageTier})`;
 
         const elDepth = document.getElementById("hud-depth");
-        if (elDepth) elDepth.textContent = `🧬 ${p.dna} DNA • 🧭 ${this.state.currentDepthMeters}m`;
+        if (elDepth) elDepth.textContent = `🧬 ${p.dna} DNA • 🧭 ${this.state.currentDepthMeters}m (Best: ${this.state.bestDepthMeters || 0}m)`;
 
         const xpPct = Math.min(100, Math.round((this.state.stageXP / cfg.targetXP) * 100));
         const killsTxt = `${Math.min(cfg.reqKills, this.state.stageKills)}/${cfg.reqKills}`;
@@ -704,6 +755,10 @@ window.GameMain = {
         this.lastTime = timestamp;
         this.elapsedTime += dt;
 
+        if (this.state.camera.shake > 0) {
+            this.state.camera.shake = Math.max(0, this.state.camera.shake - dt * 22);
+        }
+
         if (this.state.mode === "menu" && this.previewCtx && this.previewCanvas) {
             const p = this.state.player;
             window.GameRenderer.renderMenuPreview(
@@ -724,6 +779,7 @@ window.GameMain = {
             if (this.state.player.hp <= 0) {
                 this.state.player.hp = 0;
                 this.clearAllInputs();
+                this.saveProgress();
                 this.state.mode = "gameover";
                 if (window.PortalSDK) window.PortalSDK.GameplayStop();
                 document.getElementById("gameover-modal").classList.remove("hidden");
@@ -735,6 +791,7 @@ window.GameMain = {
                 this.state.player.hp = this.state.player.maxHp;
                 window.GameCombat.recalcPlayerStats(this.state.player, nextIdx);
                 window.GameCombat.initStageWorld(this.state, nextIdx);
+                this.saveProgress();
                 this.state.mode = "playing";
             }
         }
