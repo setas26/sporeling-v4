@@ -1,5 +1,5 @@
 // ============================================================================
-// SPORELING v5.1: DNA UPGRADE ECONOMY, CARAPACE DEFLECTION & BIOME HAZARDS
+// SPORELING v5.2: DIRECT WASD CONTROLS, JAW SLASH COMBAT, I-FRAMES & TIER CAPS
 // File: js/4-powers-combat.js — PART 1 OF 2 (PASTE THIS FIRST)
 // ============================================================================
 
@@ -27,6 +27,7 @@ window.GameCombat = {
         state.projectiles = [];
         state.particles = [];
         state.popups = [];
+        state.slashEffects = [];
         state.bossSpawned = false;
 
         const rows = cfg.gridRows;
@@ -34,12 +35,6 @@ window.GameCombat = {
         const centerR = Math.floor(rows / 2);
         const centerC = Math.floor(cols / 2);
 
-        // Grid Cell Codes:
-        // 0 = Carved open tunnel
-        // 1 = Destructible biome tile (Apple Pulp / Forest Loam / Mycelium / Geode / Basalt)
-        // 2 = Hard barrier (Woody Apple Seed Core / Knotty Taproot / Quartz Wall / Cooling Magma)
-        // 3 = Outer impenetrable boundary (Red Apple Peel / Deep Bedrock)
-        // 4 = Environmental Hazard Pool (Bubbling Lava Pool / Toxic Spore Pool / Razor Crystal Spikes)
         for (let r = 0; r < rows; r++) {
             const row = [];
             for (let c = 0; c < cols; c++) {
@@ -49,12 +44,10 @@ window.GameCombat = {
                 if (distFromEdge <= 1) {
                     row.push(3);
                 } else if (idx === 0 && distFromCenter > (cols * 0.46)) {
-                    // Stage 1: Circular Red Apple Peel Silhouette!
                     row.push(3);
                 } else if (idx === 0 && distFromCenter >= 3.5 && distFromCenter <= 6.2 && ((r + c) % 2 === 0)) {
-                    // Stage 1: Woody Apple Core Ring with Embedded Apple Seeds!
                     row.push(2);
-                } else if (Math.random() < (0.07 + idx * 0.028)) {
+                } else if (Math.random() < (0.06 + idx * 0.025)) {
                     row.push(2);
                 } else {
                     row.push(1);
@@ -63,12 +56,10 @@ window.GameCombat = {
             state.grid.push(row);
         }
 
-        // Carve player starting chamber
         const startR = idx === 0 ? Math.floor(rows * 0.22) : centerR;
         const startC = centerC;
         this.carveCircle(state, startC, startR, 3, true);
 
-        // Carve 13 organic subterranean pockets, winding tunnels & Hazard Pools!
         for (let p = 0; p < 13; p++) {
             const pr = 4 + Math.floor(Math.random() * (rows - 8));
             const pc = 4 + Math.floor(Math.random() * (cols - 8));
@@ -76,7 +67,6 @@ window.GameCombat = {
 
             this.carveCircle(state, pc, pr, 2, false);
 
-            // Carve winding tunnel branches connecting pockets
             const len = 5 + Math.floor(Math.random() * 7);
             const dir = Math.random() < 0.5 ? 1 : -1;
             for (let step = 0; step < len; step++) {
@@ -88,11 +78,10 @@ window.GameCombat = {
                 }
             }
 
-            // Place Environmental Hazard Pools in Stages 3, 4, and 5 (Spore Pools, Crystal Spikes, Bubbling Lava Pools!)
-            if (cfg.hazardType !== "none" && Math.hypot(pr - startR, pc - startC) > 6) {
+            if (cfg.hazardType !== "none" && Math.hypot(pr - startR, pc - startC) > 7) {
                 for (let hr = pr - 1; hr <= pr + 1; hr++) {
                     for (let hc = pc - 1; hc <= pc + 1; hc++) {
-                        if (state.grid[hr] && state.grid[hr][hc] === 0 && Math.random() < 0.65) {
+                        if (state.grid[hr] && state.grid[hr][hc] === 0 && Math.random() < 0.55) {
                             state.grid[hr][hc] = 4;
                         }
                     }
@@ -100,11 +89,11 @@ window.GameCombat = {
             }
         }
 
-        // Position player in starting chamber
         const startX = (startC + 0.5) * cfg.tileSize;
         const startY = (startR + 0.5) * cfg.tileSize;
         state.player.x = startX;
         state.player.y = startY;
+        state.player.invulnTimer = 1.0;
         for (let i = 0; i < state.player.segments.length; i++) {
             state.player.segments[i].x = startX - i * 16;
             state.player.segments[i].y = startY;
@@ -129,53 +118,51 @@ window.GameCombat = {
     },
 
     // ------------------------------------------------------------------------
-    // 2. SPAWN NUTRIENTS, GLOWING BUFF CLUSTERS, BUGS & CHECK 3 BOSS OBJECTIVES
+    // 2. BALANCED DNA SPAWNS & STAGE BOSS OBJECTIVES
     // ------------------------------------------------------------------------
     maintainWorldSpawns(state) {
         const cfg = window.GameData.STAGES[state.stageIndex];
         const ts = state.tileSize;
 
-        // 1. Maintain 45 Nutrients + 10 Glowing Buff Clusters (Grants DNA + XP + Stage Buff!)
-        while (state.foods.length < 55) {
+        while (state.foods.length < 52) {
             const r = 3 + Math.floor(Math.random() * (state.gridRows - 6));
             const c = 3 + Math.floor(Math.random() * (state.gridCols - 6));
             if (state.grid[r][c] === 3 || state.grid[r][c] === 4) continue;
 
-            const isSpecial = state.foods.filter(f => f.isSpecialCluster).length < 10 && Math.random() < 0.32;
-            if (isSpecial) {
-                state.grid[r][c] = 0;
-            }
+            const isSpecial = state.foods.filter(f => f.isSpecialCluster).length < 9 && Math.random() < 0.30;
+            if (isSpecial) state.grid[r][c] = 0;
+
             state.foods.push({
                 x: (c + 0.5) * ts + (Math.random() - 0.5) * 16,
                 y: (r + 0.5) * ts + (Math.random() - 0.5) * 16,
                 r: isSpecial ? 13 : 7,
-                xp: isSpecial ? (30 + state.stageIndex * 18) : (10 + state.stageIndex * 5),
-                dna: isSpecial ? (20 + state.stageIndex * 10) : (6 + state.stageIndex * 3),
-                heal: isSpecial ? 24 : 5,
+                xp: isSpecial ? (26 + state.stageIndex * 16) : (9 + state.stageIndex * 4),
+                // Tight, balanced DNA drops so you don't over-level in Stage 1!
+                dna: isSpecial ? (8 + state.stageIndex * 5) : (2 + state.stageIndex),
+                heal: isSpecial ? 22 : 5,
                 isSpecialCluster: isSpecial,
                 color: isSpecial ? cfg.specialClusterColor : "#eab308",
                 phase: Math.random() * Math.PI * 2
             });
         }
 
-        // 2. Maintain 15 Distinct Subterranean Bugs
         const stageTemplates = window.GameData.ENEMIES.filter(e => e.stage === cfg.id);
         const templates = stageTemplates.length ? stageTemplates : window.GameData.ENEMIES;
 
-        while (state.enemies.filter(e => !e.isBoss).length < 15) {
+        while (state.enemies.filter(e => !e.isBoss).length < 14) {
             const r = 3 + Math.floor(Math.random() * (state.gridRows - 6));
             const c = 3 + Math.floor(Math.random() * (state.gridCols - 6));
             if (state.grid[r][c] === 3) continue;
 
             const ex = (c + 0.5) * ts;
             const ey = (r + 0.5) * ts;
-            if (Math.hypot(ex - state.player.x, ey - state.player.y) < 330) continue;
+            if (Math.hypot(ex - state.player.x, ey - state.player.y) < 340) continue;
 
             this.carveCircle(state, c, r, 1, false);
 
             const tpl = templates[Math.floor(Math.random() * templates.length)];
             const lv = tpl.minLv + Math.floor(Math.random() * (tpl.maxLv - tpl.minLv + 1));
-            const lvScale = 1 + (lv - tpl.minLv) * 0.22;
+            const lvScale = 1 + (lv - tpl.minLv) * 0.18;
 
             state.enemies.push({
                 idNum: this.nextEntityId++,
@@ -191,18 +178,18 @@ window.GameCombat = {
                 speed: tpl.speed,
                 size: tpl.size,
                 xp: Math.round(tpl.xp * lvScale),
-                dna: Math.round((tpl.dna || 16) * lvScale),
+                dna: Math.round((8 + state.stageIndex * 6) * lvScale),
                 color: tpl.color,
                 accent: tpl.accent,
                 behavior: tpl.behavior,
                 aura: tpl.aura,
                 isBoss: false,
                 aiTimer: 0,
-                biteCooldown: 0
+                biteCooldown: 0,
+                stunTimer: 0
             });
         }
 
-        // 3. Spawn Stage Boss ONLY when all 3 Stage Objectives are met (XP + Bug Kills + DNA Upgrades!)
         if (!state.bossSpawned) {
             const xpReady = state.stageXP >= cfg.targetXP;
             const killsReady = state.stageKills >= cfg.reqKills;
@@ -217,7 +204,7 @@ window.GameCombat = {
                     state.player.x,
                     state.player.y - 42,
                     `🧬 PRESS [E] TO EVOLVE! (${state.player.upgradeCount}/${cfg.reqUpgrades} Upgrades)`,
-                    "Spend your DNA on Organs or Morphology to Awaken the Boss!",
+                    "Spend DNA on Organs or Morphology to Awaken the Boss!",
                     "#fbbf24"
                 );
             }
@@ -250,14 +237,15 @@ window.GameCombat = {
             speed: bossTpl.speed,
             size: bossTpl.size,
             xp: bossTpl.xp,
-            dna: bossTpl.dna || 150,
+            dna: 55 + state.stageIndex * 45,
             color: bossTpl.color,
             accent: bossTpl.accent,
             behavior: "aggressive",
             aura: bossTpl.aura,
             isBoss: true,
             aiTimer: 0,
-            biteCooldown: 0
+            biteCooldown: 0,
+            stunTimer: 0
         });
 
         this.addPopup(state, state.player.x, state.player.y - 48, `⚠️ ${bossTpl.name} AWAKENED!`, bossTpl.title, "#f43f5e");
@@ -265,50 +253,57 @@ window.GameCombat = {
     },
 
     // ------------------------------------------------------------------------
-    // 3. PLAYER STATS RECALCULATION (DRIVEN BY SPENDING DNA ON MORPHOLOGIES & ORGANS!)
+    // 3. STAGE-CAPPED PLAYER STATS & COMBAT POWER TIER (MAX TIER 1-10)
     // ------------------------------------------------------------------------
-    recalcPlayerStats(p) {
+    getStageMaxTier(stageIndex) {
+        // Stage 1 caps at Tier 3, Stage 2 at Tier 5, Stage 3 at Tier 7, Stage 4 at Tier 9, Stage 5 at Tier 10
+        return Math.min(10, 3 + stageIndex * 2);
+    },
+
+    recalcPlayerStats(p, stageIndex = 0) {
         const morph = window.GameData.MORPHOLOGIES.find(m => m.id === p.morphologyId) || window.GameData.MORPHOLOGIES[0];
         const mouth = window.GameData.MOUTHS.find(m => m.id === p.mouthId) || window.GameData.MOUTHS[0];
 
         let organHp = 0;
         let organDmgMult = 1.0;
         let organSpeedMult = 1.0;
-        let organRegen = 1.2;
+        let organRegen = 1.5;
         let organArmorRed = 0;
-        let dnaHarvestMult = 1.0;
         let equippedOrgans = 0;
         let spikeOrgans = 0;
 
         for (let i = 1; i < p.segmentOrgans.length; i++) {
             const org = p.segmentOrgans[i];
             if (org && org !== "none") equippedOrgans++;
-            if (org === "spikes") { organDmgMult += 0.22; spikeOrgans++; }
-            if (org === "chitin") { organHp += 45; organArmorRed += 0.08; }
-            if (org === "cilia") organSpeedMult += 0.12;
-            if (org === "gland") { organRegen += 3.5; dnaHarvestMult += 0.15; }
+            if (org === "spikes") { organDmgMult += 0.18; spikeOrgans++; }
+            if (org === "chitin") { organHp += 40; organArmorRed += 0.08; }
+            if (org === "cilia") organSpeedMult += 0.10;
+            if (org === "gland") organRegen += 3.0;
         }
 
         const unlockedMorphs = (p.unlockedMorphologies ? p.unlockedMorphologies.length : 1) - 1;
-        p.upgradeCount = equippedOrgans + unlockedMorphs * 2;
-        p.combatPowerTier = morph.tier + Math.floor(equippedOrgans * 0.85) + Math.floor(spikeOrgans * 0.65);
+        p.upgradeCount = equippedOrgans + unlockedMorphs;
 
-        const newMaxHp = Math.round((100 + organHp + (p.level - 1) * 10) * morph.hpMult);
+        // Clean 1-to-10 Combat Tier capped by current Stage Biology!
+        const rawTier = morph.tier + Math.floor(equippedOrgans / 3) + (spikeOrgans >= 2 ? 1 : 0);
+        const maxStageTier = this.getStageMaxTier(stageIndex);
+        p.combatPowerTier = Math.min(maxStageTier, rawTier);
+
+        const newMaxHp = Math.round((110 + organHp + (p.level - 1) * 12) * morph.hpMult);
         if (p.maxHp && newMaxHp > p.maxHp) {
             p.hp += (newMaxHp - p.maxHp);
         }
         p.maxHp = newMaxHp;
         p.hp = Math.min(p.maxHp, p.hp || p.maxHp);
 
-        p.biteDmg = Math.round((16 + (p.level - 1) * 2) * morph.dmgMult * mouth.dmgMult * organDmgMult);
-        p.moveSpeed = 154 * morph.speedMult * mouth.speedMult * organSpeedMult;
+        p.biteDmg = Math.round((18 + (p.level - 1) * 3) * morph.dmgMult * mouth.dmgMult * organDmgMult);
+        p.moveSpeed = 165 * morph.speedMult * mouth.speedMult * organSpeedMult;
         p.drillPower = morph.drillMult + equippedOrgans * 0.25;
         p.hpRegen = organRegen;
         p.armorReduction = Math.min(0.65, organArmorRed);
-        p.dnaHarvestMult = dnaHarvestMult;
-        p.baseRadius = Math.min(30, 15 + Math.floor(p.level * 0.4) + Math.floor(morph.tier * 0.6));
+        p.baseRadius = Math.min(28, 15 + Math.floor(p.level * 0.35) + Math.floor(morph.tier * 0.5));
     },// ------------------------------------------------------------------------
-    // 4. UPDATE PLAYER MOVEMENT, DRILLING & ENVIRONMENTAL LAVA/SPORE HAZARDS
+    // 4. DIRECT VECTOR WASD MOVEMENT (NO MORE COS(ANGLE) GOING LEFT ON 'D'!)
     // ------------------------------------------------------------------------
     updatePlayer(state, input, dt) {
         const p = state.player;
@@ -320,17 +315,19 @@ window.GameCombat = {
         if (p.biteTimer > 0) p.biteTimer = Math.max(0, p.biteTimer - dt);
         if (p.buffTimer > 0) p.buffTimer = Math.max(0, p.buffTimer - dt);
         if (p.hazardTimer > 0) p.hazardTimer = Math.max(0, p.hazardTimer - dt);
+        if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
 
         if (p.hp < p.maxHp) {
             p.hp = Math.min(p.maxHp, p.hp + p.hpRegen * dt);
         }
 
+        // Read WASD / Arrow Keys cleanly (D = +1 Right, A = -1 Left, W = -1 Up, S = +1 Down)
         let dirX = 0;
         let dirY = 0;
-        if (input.keys.w || input.keys.ArrowUp) dirY -= 1;
-        if (input.keys.s || input.keys.ArrowDown) dirY += 1;
-        if (input.keys.a || input.keys.ArrowLeft) dirX -= 1;
-        if (input.keys.d || input.keys.ArrowRight) dirX -= 1;
+        if (input.keys.w || input.keys.KeyW || input.keys.ArrowUp) dirY -= 1;
+        if (input.keys.s || input.keys.KeyS || input.keys.ArrowDown) dirY += 1;
+        if (input.keys.a || input.keys.KeyA || input.keys.ArrowLeft) dirX -= 1;
+        if (input.keys.d || input.keys.KeyD || input.keys.ArrowRight) dirX += 1;
 
         let isMoving = false;
         if (dirX !== 0 || dirY !== 0) {
@@ -358,63 +355,22 @@ window.GameCombat = {
         }
 
         if (isMoving) {
-            const targetAngle = Math.atan2(dirY, dirX);
-            let diff = targetAngle - p.angle;
-            while (diff > Math.PI) diff -= Math.PI * 2;
-            while (diff < -Math.PI) diff += Math.PI * 2;
-            p.angle += diff * Math.min(1, dt * 14);
+            // Instant facing alignment so pressing D immediately faces & moves Right (+X)!
+            p.angle = Math.atan2(dirY, dirX);
 
             let speed = p.moveSpeed;
             if (p.buffTimer > 0 && (p.buffType === "speed" || p.buffType === "overdrive")) speed *= 1.35;
             if (p.dashTimer > 0) speed *= 2.25;
 
-            const nextX = p.x + Math.cos(p.angle) * speed * dt;
-            const nextY = p.y + Math.sin(p.angle) * speed * dt;
-            const ts = state.tileSize;
-            const c = Math.floor(nextX / ts);
-            const r = Math.floor(nextY / ts);
+            // Move directly along (dirX, dirY) with separate X and Y wall-sliding
+            const stepX = dirX * speed * dt;
+            const stepY = dirY * speed * dt;
 
-            let canAdvance = true;
-            if (r >= 0 && r < state.gridRows && c >= 0 && c < state.gridCols) {
-                const cell = state.grid[r][c];
-                if (cell === 3) {
-                    canAdvance = false;
-                } else if (cell === 2) {
-                    const reqDrill = 1.35 + state.stageIndex * 0.35;
-                    const canBreakHard = p.dashTimer > 0 || (p.buffTimer > 0 && p.buffType === "crit") || p.drillPower >= reqDrill;
-                    if (canBreakHard) {
-                        this.digTile(state, r, c, cfg, true);
-                    } else {
-                        canAdvance = false;
-                        if (Math.random() < 0.14) {
-                            this.addPopup(state, nextX, nextY - 15, "HARD CORE BARRIER!", "Press SPACE (Dash) or Upgrade Drill [E]", "#fbbf24");
-                        }
-                    }
-                } else if (cell === 1) {
-                    this.digTile(state, r, c, cfg, false);
-                } else if (cell === 4 && p.dashTimer <= 0) {
-                    // ENVIRONMENTAL HAZARD TILE (BUBBLING LAVA POOL / SPORE POOL / CRYSTAL SPIKES)
-                    const isLavaImmune = p.morphologyId === "magma" || p.morphologyId === "starlight" || (p.buffTimer > 0 && p.buffType === "overdrive");
-                    if (!isLavaImmune && (!p.hazardTimer || p.hazardTimer <= 0)) {
-                        const burnDmg = 16 + state.stageIndex * 7;
-                        p.hp -= burnDmg;
-                        p.hazardTimer = 0.55;
-                        this.addPopup(
-                            state,
-                            p.x,
-                            p.y - 26,
-                            `🔥 -${burnDmg} ${cfg.hazardType === "lava_pool" ? "LAVA BURN!" : "HAZARD DAMAGE!"}`,
-                            "Avoid Hazard Pools or Evolve Magma Wyrm [E]",
-                            "#ef4444"
-                        );
-                        if (window.GameAudio) window.GameAudio.playSFX("hit");
-                    }
-                }
+            if (this.tryMoveToTile(state, p.x + stepX, p.y, cfg)) {
+                p.x += stepX;
             }
-
-            if (canAdvance) {
-                p.x = nextX;
-                p.y = nextY;
+            if (this.tryMoveToTile(state, p.x, p.y + stepY, cfg)) {
+                p.y += stepY;
             }
         }
 
@@ -435,8 +391,8 @@ window.GameCombat = {
             }
         }
 
-        state.camera.x += (p.x - state.camera.x) * Math.min(1, dt * 8);
-        state.camera.y += (p.y - state.camera.y) * Math.min(1, dt * 8);
+        state.camera.x += (p.x - state.camera.x) * Math.min(1, dt * 10);
+        state.camera.y += (p.y - state.camera.y) * Math.min(1, dt * 10);
 
         const depthProgress = Math.min(1, state.stageXP / cfg.targetXP);
         const nextStage = window.GameData.STAGES[state.stageIndex + 1];
@@ -444,39 +400,72 @@ window.GameCombat = {
         state.currentDepthMeters = Math.round(cfg.baseDepthMeters + (maxDepth - cfg.baseDepthMeters) * depthProgress);
     },
 
+    tryMoveToTile(state, targetX, targetY, cfg) {
+        const p = state.player;
+        const ts = state.tileSize;
+        const c = Math.floor(targetX / ts);
+        const r = Math.floor(targetY / ts);
+        if (r < 0 || r >= state.gridRows || c < 0 || c >= state.gridCols) return false;
+
+        const cell = state.grid[r][c];
+        if (cell === 3) return false;
+
+        if (cell === 2) {
+            const reqDrill = 1.35 + state.stageIndex * 0.35;
+            const canBreakHard = p.dashTimer > 0 || (p.buffTimer > 0 && p.buffType === "crit") || p.drillPower >= reqDrill;
+            if (canBreakHard) {
+                this.digTile(state, r, c, cfg, true);
+                return true;
+            }
+            if (Math.random() < 0.08) {
+                this.addPopup(state, targetX, targetY - 15, "HARD CORE!", "Press SPACE (Dash) or Upgrade Drill [E]", "#fbbf24");
+            }
+            return false;
+        }
+
+        if (cell === 1) {
+            this.digTile(state, r, c, cfg, false);
+            return true;
+        }
+
+        if (cell === 4 && p.dashTimer <= 0 && p.invulnTimer <= 0) {
+            const isLavaImmune = p.morphologyId === "magma" || p.morphologyId === "starlight" || (p.buffTimer > 0 && p.buffType === "overdrive");
+            if (!isLavaImmune && (!p.hazardTimer || p.hazardTimer <= 0)) {
+                const burnDmg = 14 + state.stageIndex * 6;
+                p.hp -= burnDmg;
+                p.hazardTimer = 0.75;
+                p.invulnTimer = 0.5;
+                this.addPopup(state, p.x, p.y - 26, `🔥 -${burnDmg} HAZARD BURN!`, "Avoid Pools or Evolve Magma Wyrm [E]", "#ef4444");
+            }
+        }
+        return true;
+    },
+
     digTile(state, r, c, cfg, isHard) {
         state.grid[r][c] = 0;
         const tx = (c + 0.5) * state.tileSize;
         const ty = (r + 0.5) * state.tileSize;
 
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < 5; i++) {
             state.particles.push({
                 x: tx,
                 y: ty,
-                vx: (Math.random() - 0.5) * 115,
-                vy: (Math.random() - 0.5) * 115,
+                vx: (Math.random() - 0.5) * 110,
+                vy: (Math.random() - 0.5) * 110,
                 r: 3 + Math.random() * 3,
                 color: isHard ? cfg.tileHard : cfg.tilePrimary,
-                life: 0.35,
-                maxLife: 0.35
+                life: 0.32,
+                maxLife: 0.32
             });
         }
 
-        // Digging dirt NO LONGER auto-levels you for free! Only hard core blocks or rare root fibers yield DNA
-        if (isHard || Math.random() < 0.16) {
-            const gainDna = isHard ? (5 + state.stageIndex * 2) : 2;
-            state.player.dna += gainDna;
-            this.grantXP(state, isHard ? 5 : 1);
-            this.addPopup(
-                state,
-                tx,
-                ty - 12,
-                `+${gainDna} 🧬 DNA`,
-                isHard ? "Core Mineral Harvested" : `${cfg.nutrientName}`,
-                "#34d399"
-            );
+        // Only hard core blocks drop +3 DNA (soft dirt gives 0 DNA so you don't hit Tier 17 in Stage 1!)
+        if (isHard) {
+            state.player.dna += 3;
+            this.grantXP(state, 4);
+            this.addPopup(state, tx, ty - 12, "+3 🧬 DNA", "Core Mineral Crushed", "#34d399");
         }
-        if (window.GameAudio && Math.random() < 0.35) window.GameAudio.playSFX("eat");
+        if (window.GameAudio && Math.random() < 0.3) window.GameAudio.playSFX("eat");
     },
 
     // ------------------------------------------------------------------------
@@ -492,7 +481,8 @@ window.GameCombat = {
 
         if (mouth.id === "crusher") {
             p.dashTimer = 0.85;
-            this.addPopup(state, p.x, p.y - 25, "🔥 TECTONIC DASH!", "Armor-Piercing Drill & Invulnerability", "#fbbf24");
+            p.invulnTimer = 0.90;
+            this.addPopup(state, p.x, p.y - 25, "🔥 TECTONIC DASH!", "Invulnerable Armor-Piercing Drill", "#fbbf24");
             if (window.GameAudio) window.GameAudio.playSFX("dash");
         } else if (mouth.id === "spitter") {
             for (let i = -1; i <= 1; i++) {
@@ -500,17 +490,17 @@ window.GameCombat = {
                 state.projectiles.push({
                     x: p.x + Math.cos(a) * p.baseRadius,
                     y: p.y + Math.sin(a) * p.baseRadius,
-                    vx: Math.cos(a) * 390,
-                    vy: Math.sin(a) * 390,
-                    r: 8,
-                    dmg: Math.round(p.biteDmg * 1.25),
+                    vx: Math.cos(a) * 400,
+                    vy: Math.sin(a) * 400,
+                    r: 9,
+                    dmg: Math.round(p.biteDmg * 1.35),
                     color: "#a3e635",
-                    life: 1.25
+                    life: 1.3
                 });
             }
             if (window.GameAudio) window.GameAudio.playSFX("spit");
         } else if (mouth.id === "leech") {
-            const range = 215;
+            const range = 220;
             const hx = p.x + Math.cos(p.angle) * range;
             const hy = p.y + Math.sin(p.angle) * range;
             state.harpoon = { active: true, x: hx, y: hy, timer: 0.28 };
@@ -528,8 +518,9 @@ window.GameCombat = {
             for (let i = 0; i < state.enemies.length; i++) {
                 const e = state.enemies[i];
                 if (Math.hypot(e.x - hx, e.y - hy) < e.size + 65) {
-                    const dmg = Math.round(p.biteDmg * 1.7);
+                    const dmg = Math.round(p.biteDmg * 1.75);
                     e.hp -= dmg;
+                    e.stunTimer = 0.5;
                     const heal = Math.round(p.maxHp * 0.25);
                     p.hp = Math.min(p.maxHp, p.hp + heal);
                     this.addPopup(state, e.x, e.y - 20, `-${dmg} HARPOON!`, `+${heal} HP Leeched`, "#fb7185");
@@ -540,7 +531,7 @@ window.GameCombat = {
     },
 
     // ------------------------------------------------------------------------
-    // 6. UPDATE NUTRIENTS, ENEMIES, CARAPACE DEFLECTION & COMBAT
+    // 6. FORWARD JAW SLASH COMBAT, FLANK CRITS & 0.65s PLAYER INVULNERABILITY
     // ------------------------------------------------------------------------
     updateCombatAndEntities(state, dt) {
         const p = state.player;
@@ -551,11 +542,18 @@ window.GameCombat = {
             if (state.harpoon.timer <= 0) state.harpoon.active = false;
         }
 
-        // 1. Eat Nutrients & Glowing Mushroom Clusters (Harvests DNA + XP!)
+        // Update Jaw Slash Visual Arcs
+        if (!state.slashEffects) state.slashEffects = [];
+        for (let i = state.slashEffects.length - 1; i >= 0; i--) {
+            state.slashEffects[i].life -= dt;
+            if (state.slashEffects[i].life <= 0) state.slashEffects.splice(i, 1);
+        }
+
+        // 1. Eat Nutrients & Glowing Mushroom Clusters
         for (let i = state.foods.length - 1; i >= 0; i--) {
             const f = state.foods[i];
-            if (Math.hypot(f.x - p.x, f.y - p.y) < p.baseRadius + f.r + 8) {
-                const dnaGain = Math.round((f.dna || 6) * (p.dnaHarvestMult || 1));
+            if (Math.hypot(f.x - p.x, f.y - p.y) < p.baseRadius + f.r + 10) {
+                const dnaGain = f.dna || 2;
                 p.dna += dnaGain;
                 p.hp = Math.min(p.maxHp, p.hp + f.heal);
                 this.grantXP(state, f.xp);
@@ -564,14 +562,7 @@ window.GameCombat = {
                     p.buffTimer = p.morphologyId === "glowing" ? 16.5 : 12.0;
                     p.buffName = cfg.buffName;
                     p.buffType = cfg.buffType;
-                    this.addPopup(
-                        state,
-                        f.x,
-                        f.y - 16,
-                        `+${dnaGain} 🧬 DNA • ${cfg.specialClusterName}`,
-                        `BUFF: ${cfg.buffName}`,
-                        cfg.specialClusterColor
-                    );
+                    this.addPopup(state, f.x, f.y - 16, `+${dnaGain} 🧬 DNA • ${cfg.specialClusterName}`, `BUFF: ${cfg.buffName}`, cfg.specialClusterColor);
                     if (window.GameAudio) window.GameAudio.playSFX("evolve");
                 } else {
                     this.addPopup(state, f.x, f.y - 12, `+${dnaGain} 🧬 DNA (+${f.xp} XP)`, `${cfg.nutrientName}`, "#4ade80");
@@ -581,7 +572,7 @@ window.GameCombat = {
             }
         }
 
-        // 2. Update Acid Projectiles
+        // 2. Acid Projectiles
         for (let i = state.projectiles.length - 1; i >= 0; i--) {
             const pr = state.projectiles[i];
             pr.x += pr.vx * dt;
@@ -599,6 +590,7 @@ window.GameCombat = {
                 const e = state.enemies[j];
                 if (Math.hypot(e.x - pr.x, e.y - pr.y) < e.size + pr.r) {
                     e.hp -= pr.dmg;
+                    e.stunTimer = 0.25;
                     this.addPopup(state, e.x, e.y - 18, `-${pr.dmg} ACID`, "Armor Melted", "#a3e635");
                     pr.life = 0;
                     break;
@@ -607,128 +599,164 @@ window.GameCombat = {
             if (pr.life <= 0) state.projectiles.splice(i, 1);
         }
 
-        // 3. Update Distinct Bugs, Elemental Auras & Strict Armor-Delta Combat
+        // Forward Jaw Slash Zone (Projects 26px IN FRONT of your worm head so you outrange enemy bodies!)
+        const jawX = p.x + Math.cos(p.angle) * (p.baseRadius + 22);
+        const jawY = p.y + Math.sin(p.angle) * (p.baseRadius + 22);
+        const jawReach = p.baseRadius + 24;
+
+        // 3. Enemies AI & Tactical Directional Combat
         for (let i = state.enemies.length - 1; i >= 0; i--) {
             const e = state.enemies[i];
             if (e.biteCooldown > 0) e.biteCooldown -= dt;
+            if (e.stunTimer > 0) e.stunTimer -= dt;
 
             const dx = p.x - e.x;
             const dy = p.y - e.y;
-            const dist = Math.hypot(dx, dy);
+            const distToBody = Math.hypot(dx, dy);
 
-            e.aiTimer -= dt;
-            if (dist < 290 && (e.behavior === "aggressive" || e.isBoss)) {
-                e.angle = Math.atan2(dy, dx);
-            } else if (dist < 210 && e.behavior === "timid") {
-                e.angle = Math.atan2(-dy, -dx);
-            } else if (e.aiTimer <= 0) {
-                e.angle += (Math.random() - 0.5) * 2.2;
-                e.aiTimer = 1.2 + Math.random() * 1.4;
+            if (e.stunTimer <= 0) {
+                e.aiTimer -= dt;
+                if (distToBody < 280 && (e.behavior === "aggressive" || e.isBoss)) {
+                    e.angle = Math.atan2(dy, dx);
+                } else if (distToBody < 210 && e.behavior === "timid") {
+                    e.angle = Math.atan2(-dy, -dx);
+                } else if (e.aiTimer <= 0) {
+                    e.angle += (Math.random() - 0.5) * 2.2;
+                    e.aiTimer = 1.2 + Math.random() * 1.4;
+                }
+
+                const nextEX = e.x + Math.cos(e.angle) * e.speed * dt;
+                const nextEY = e.y + Math.sin(e.angle) * e.speed * dt;
+                const ec = Math.floor(nextEX / state.tileSize);
+                const er = Math.floor(nextEY / state.tileSize);
+
+                if (state.grid[er] && state.grid[er][ec] === 0) {
+                    e.x = nextEX;
+                    e.y = nextEY;
+                } else if (state.grid[er] && state.grid[er][ec] === 1 && (e.isBoss || (e.behavior === "aggressive" && distToBody < 230))) {
+                    state.grid[er][ec] = 0;
+                    e.x = nextEX;
+                    e.y = nextEY;
+                } else {
+                    e.angle += Math.PI * 0.65;
+                }
             }
 
-            const nextEX = e.x + Math.cos(e.angle) * e.speed * dt;
-            const nextEY = e.y + Math.sin(e.angle) * e.speed * dt;
-            const ec = Math.floor(nextEX / state.tileSize);
-            const er = Math.floor(nextEY / state.tileSize);
-
-            if (state.grid[er] && state.grid[er][ec] === 0) {
-                e.x = nextEX;
-                e.y = nextEY;
-            } else if (state.grid[er] && state.grid[er][ec] === 1 && (e.isBoss || (e.behavior === "aggressive" && dist < 240))) {
-                state.grid[er][ec] = 0;
-                e.x = nextEX;
-                e.y = nextEY;
-            } else {
-                e.angle += Math.PI * 0.65;
-            }
-
-            if (e.aura && dist < e.size * 1.85 && p.dashTimer <= 0 && p.morphologyId !== "magma") {
-                p.hp -= (e.dmg * 0.35) * dt;
-            }
-
-            // Head-to-Bug Combat with High-Level Carapace Deflection!
-            if (dist < p.baseRadius + e.size) {
+            // A. PLAYER FORWARD JAW SLASH ATTACK (Outranges enemy body + knocks them back!)
+            const distToJaws = Math.hypot(e.x - jawX, e.y - jawY);
+            if ((distToJaws < jawReach + e.size || (p.dashTimer > 0 && distToBody < p.baseRadius + e.size + 12)) && p.biteTimer <= 0) {
                 const lvDiff = e.level - p.level;
                 const reqPowerTier = Math.ceil(e.level * 0.45);
                 const isUndergeared = lvDiff >= 2 && (p.combatPowerTier || 1) < reqPowerTier;
 
-                if (p.biteTimer <= 0 || p.dashTimer > 0) {
-                    let dmg = p.biteDmg;
-                    let wasDeflected = false;
+                // Check if we are flanking the bug from behind/side!
+                const enemyToPlayerAngle = Math.atan2(p.y - e.y, p.x - e.x);
+                let angleDiff = Math.abs(enemyToPlayerAngle - e.angle);
+                while (angleDiff > Math.PI) angleDiff = Math.abs(angleDiff - Math.PI * 2);
+                const isFlankHit = angleDiff > 1.15; // Attacking from side or rear!
 
-                    if (isUndergeared && p.dashTimer <= 0) {
-                        // 78% of your bite is deflected by higher-level monster carapace!
-                        dmg = Math.max(2, Math.round(dmg * 0.22));
-                        wasDeflected = true;
-                    } else {
-                        if (p.dashTimer > 0) dmg = Math.round(dmg * 1.55);
-                        if (p.buffTimer > 0 && (p.buffType === "crit" || p.buffType === "sight" || p.buffType === "overdrive")) {
-                            dmg = Math.round(dmg * 1.45);
-                        }
+                let dmg = p.biteDmg;
+                let wasDeflected = false;
+
+                if (isUndergeared && p.dashTimer <= 0 && !isFlankHit) {
+                    dmg = Math.max(3, Math.round(dmg * 0.25));
+                    wasDeflected = true;
+                } else {
+                    if (isFlankHit) dmg = Math.round(dmg * 1.75);
+                    if (p.dashTimer > 0) dmg = Math.round(dmg * 1.55);
+                    if (p.buffTimer > 0 && (p.buffType === "crit" || p.buffType === "sight" || p.buffType === "overdrive")) {
+                        dmg = Math.round(dmg * 1.40);
                     }
-
-                    e.hp -= dmg;
-                    p.biteTimer = p.dashTimer > 0 ? 0.2 : 0.44;
-
-                    if (p.morphologyId === "abyssal") {
-                        p.hp = Math.min(p.maxHp, p.hp + Math.round(dmg * 0.20));
-                    }
-
-                    if (wasDeflected) {
-                        this.addPopup(
-                            state,
-                            e.x,
-                            e.y - e.size - 12,
-                            `🛡️ -${dmg} CARAPACE DEFLECT!`,
-                            `Lv.${e.level} Shell Too Hard! Spend DNA [E]`,
-                            "#94a3b8"
-                        );
-                    } else {
-                        this.addPopup(state, e.x, e.y - e.size - 10, `-${dmg}`, p.dashTimer > 0 ? "TECTONIC CRUSH!" : null, "#fbbf24");
-                    }
-                    if (window.GameAudio) window.GameAudio.playSFX("hit");
                 }
 
-                // Enemy Bite (High-level predators deal crushing bonus damage & knock you back!)
-                if (e.biteCooldown <= 0 && p.dashTimer <= 0) {
-                    let incoming = e.dmg * (1 - (p.armorReduction || 0));
-                    if (lvDiff > 0) {
-                        incoming *= (1 + lvDiff * 0.45);
-                    }
-                    if (p.buffTimer > 0 && p.buffType === "armor") {
-                        incoming *= 0.55;
-                    }
-                    incoming = Math.round(incoming);
-                    p.hp -= incoming;
-                    e.biteCooldown = 0.72;
+                e.hp -= dmg;
+                e.stunTimer = wasDeflected ? 0.12 : 0.34; // Stun bug so it doesn't trade hits!
+                p.biteTimer = p.dashTimer > 0 ? 0.18 : 0.36;
 
-                    if (lvDiff >= 1) {
-                        p.x += Math.cos(e.angle) * 28;
-                        p.y += Math.sin(e.angle) * 28;
+                // Knock the BUG backward away from our jaws!
+                const pushAngle = Math.atan2(e.y - p.y, e.x - p.x);
+                const pushX = e.x + Math.cos(pushAngle) * 34;
+                const pushY = e.y + Math.sin(pushAngle) * 34;
+                const pc = Math.floor(pushX / state.tileSize);
+                const pr = Math.floor(pushY / state.tileSize);
+                if (state.grid[pr] && state.grid[pr][pc] !== 3) {
+                    e.x = pushX;
+                    e.y = pushY;
+                }
+
+                // Spawn Crescent Fang Slash VFX
+                state.slashEffects.push({
+                    x: jawX,
+                    y: jawY,
+                    angle: p.angle,
+                    r: p.baseRadius + 22,
+                    color: isFlankHit ? "#34d399" : "#fbbf24",
+                    life: 0.18,
+                    maxLife: 0.18
+                });
+
+                if (p.morphologyId === "abyssal") {
+                    p.hp = Math.min(p.maxHp, p.hp + Math.round(dmg * 0.20));
+                }
+
+                if (wasDeflected) {
+                    this.addPopup(state, e.x, e.y - e.size - 12, `🛡️ -${dmg} DEFLECT!`, "Flank from behind or Upgrade DNA [E]!", "#94a3b8");
+                } else if (isFlankHit) {
+                    this.addPopup(state, e.x, e.y - e.size - 12, `💥 -${dmg} FLANK CRIT!`, "Rear/Side Ambush", "#34d399");
+                } else {
+                    this.addPopup(state, e.x, e.y - e.size - 10, `⚔️ -${dmg}`, p.dashTimer > 0 ? "TECTONIC CRUSH!" : null, "#fbbf24");
+                }
+                if (window.GameAudio) window.GameAudio.playSFX("hit");
+            }
+
+            // B. ENEMY FRONT-JAW BITE (No more 360° butt damage + 0.65s Player Invulnerability Shield!)
+            if (distToBody < p.baseRadius * 0.85 + e.size * 0.85 && e.stunTimer <= 0 && e.biteCooldown <= 0 && p.dashTimer <= 0 && p.invulnTimer <= 0) {
+                // Verify the enemy is actually facing the player with its front jaws!
+                const enemyToPlayerAngle = Math.atan2(p.y - e.y, p.x - e.x);
+                let angleDiff = Math.abs(enemyToPlayerAngle - e.angle);
+                while (angleDiff > Math.PI) angleDiff = Math.abs(angleDiff - Math.PI * 2);
+
+                if (angleDiff < 1.25 || e.isBoss) {
+                    const lvDiff = e.level - p.level;
+                    let incoming = e.dmg * (1 - (p.armorReduction || 0));
+                    if (lvDiff < 0) {
+                        incoming *= 0.60; // Lower-level creeps deal 40% less damage!
+                    } else if (lvDiff > 0) {
+                        incoming *= (1 + lvDiff * 0.32);
                     }
-                    this.addPopup(
-                        state,
-                        p.x,
-                        p.y - 24,
-                        `-${incoming} HP!`,
-                        lvDiff >= 2 ? `⚠️ Lv.${e.level} PREDATOR CRUSH!` : `${e.name} Bite`,
-                        "#f87171"
-                    );
+                    if (p.buffTimer > 0 && p.buffType === "armor") incoming *= 0.55;
+
+                    incoming = Math.max(2, Math.round(incoming));
+                    p.hp -= incoming;
+                    p.invulnTimer = 0.65; // 0.65s GLOBAL INVULNERABILITY SHIELD (Impossible to be rapid-hit!)
+                    e.biteCooldown = 0.95;
+
+                    // Bounce the enemy BACKWARD away from the player so it cannot sit on top of you!
+                    const recoilX = e.x - Math.cos(e.angle) * 42;
+                    const recoilY = e.y - Math.sin(e.angle) * 42;
+                    const rc = Math.floor(recoilX / state.tileSize);
+                    const rr = Math.floor(recoilY / state.tileSize);
+                    if (state.grid[rr] && state.grid[rr][rc] !== 3) {
+                        e.x = recoilX;
+                        e.y = recoilY;
+                    }
+
+                    this.addPopup(state, p.x, p.y - 24, `-${incoming} HP`, `${e.name} Bite`, "#f87171");
                 }
             }
 
-            // Enemy Defeated -> Grant DNA Bounty & Count Stage Kills
+            // C. Enemy Defeated
             if (e.hp <= 0) {
                 state.stageKills++;
-                const dnaBounty = Math.round((e.dna || 18) * (p.dnaHarvestMult || 1));
+                const dnaBounty = e.dna || 10;
                 p.dna += dnaBounty;
                 this.grantXP(state, e.xp);
-                p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.16));
+                p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.18));
                 state.score += e.xp * 10;
 
                 this.addPopup(state, e.x, e.y, `+${dnaBounty} 🧬 DNA!`, `Hunted ${e.name}`, "#34d399");
 
-                for (let k = 0; k < 14; k++) {
+                for (let k = 0; k < 12; k++) {
                     state.particles.push({
                         x: e.x,
                         y: e.y,
@@ -736,8 +764,8 @@ window.GameCombat = {
                         vy: (Math.random() - 0.5) * 180,
                         r: 4 + Math.random() * 4,
                         color: e.color,
-                        life: 0.5,
-                        maxLife: 0.5
+                        life: 0.45,
+                        maxLife: 0.45
                     });
                 }
 
@@ -778,7 +806,7 @@ window.GameCombat = {
         while (p.xp >= p.xpToNext) {
             p.xp -= p.xpToNext;
             p.level += 1;
-            p.xpToNext = Math.round(75 * Math.pow(1.24, p.level - 1));
+            p.xpToNext = Math.round(80 * Math.pow(1.24, p.level - 1));
 
             if (p.segments.length < 14) {
                 const tail = p.segments[p.segments.length - 1];
@@ -786,7 +814,7 @@ window.GameCombat = {
                 p.segmentOrgans.push("none");
             }
 
-            this.recalcPlayerStats(p);
+            this.recalcPlayerStats(p, state.stageIndex);
             p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.20));
 
             this.addPopup(
