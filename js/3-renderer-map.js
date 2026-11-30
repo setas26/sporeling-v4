@@ -1,5 +1,5 @@
 // ============================================================================
-// SPORELING v5.1: FULL-DETAIL BIOMES, 9 ARTHROPOD SPECIES & 10 WORM GEOMETRIES
+// SPORELING v5.4: SLASH VFX, AMBER FOSSILS, LEVEL-DELTA HUD & TUNNEL RADAR
 // File: js/3-renderer-map.js — PART 1 OF 2 (PASTE THIS FIRST)
 // ============================================================================
 
@@ -21,7 +21,7 @@ window.GameRenderer = {
     },
 
     // ------------------------------------------------------------------------
-    // 1. MAIN WORLD & DESTRUCTIBLE BIOME TILE GRID RENDERER
+    // 1. MAIN WORLD, SCREEN-SHAKE, AMBER FOSSILS & SLASH VFX RENDERER
     // ------------------------------------------------------------------------
     renderWorld(ctx, canvas, state, time) {
         if (!this.ambientParticles.length) this.initParticles();
@@ -31,24 +31,25 @@ window.GameRenderer = {
         const h = canvas.height;
         const ts = state.tileSize;
 
-        // Outer abyssal background
         ctx.fillStyle = stageCfg.bgOuter;
         ctx.fillRect(0, 0, w, h);
 
         ctx.save();
         const zoom = state.camera.zoom || 1.0;
-        ctx.translate(w / 2, h / 2);
+        const shake = state.camera.shake || 0;
+        const shakeX = shake > 0 ? (Math.random() - 0.5) * shake * 2.2 : 0;
+        const shakeY = shake > 0 ? (Math.random() - 0.5) * shake * 2.2 : 0;
+
+        ctx.translate(w / 2 + shakeX, h / 2 + shakeY);
         ctx.scale(zoom, zoom);
         ctx.translate(-state.camera.x, -state.camera.y);
 
         const mapW = state.gridCols * ts;
         const mapH = state.gridRows * ts;
 
-        // Carved cavern background floor
         ctx.fillStyle = stageCfg.bgCavern;
         ctx.fillRect(0, 0, mapW, mapH);
 
-        // Biome-Specific Cavern Backdrop Artwork
         this.drawBiomeBackdropArt(ctx, stageCfg, mapW, mapH, time);
 
         const viewLeft = state.camera.x - (w / 2) / zoom - 90;
@@ -61,7 +62,7 @@ window.GameRenderer = {
         const r0 = Math.max(0, Math.floor(viewTop / ts));
         const r1 = Math.min(state.gridRows - 1, Math.ceil(viewBottom / ts));
 
-        // Draw Grid Tiles (0 = tunnel, 1 = soft biome tile, 2 = hard core/rock, 3 = outer wall, 4 = hazard pool!)
+        // Draw Grid Tiles (0=tunnel, 1=soft tile, 2=hard core, 3=outer wall, 4=hazard pool, 5=Golden Amber Treasure!)
         for (let r = r0; r <= r1; r++) {
             const row = state.grid[r];
             if (!row) continue;
@@ -72,13 +73,14 @@ window.GameRenderer = {
                 const tx = c * ts;
                 const ty = r * ts;
 
-                if (cell === 4) {
+                if (cell === 5) {
+                    this.drawGoldenAmberTile(ctx, tx, ty, ts, stageCfg, time);
+                } else if (cell === 4) {
                     this.drawHazardTile(ctx, tx, ty, ts, stageCfg, r, c, time);
                 } else if (cell === 3) {
                     ctx.fillStyle = stageCfg.tilePeel;
                     ctx.fillRect(tx, ty, ts + 0.6, ts + 0.6);
                     if (stageCfg.id === 1) {
-                        // Glossy red apple skin specular shine
                         ctx.fillStyle = "rgba(255, 255, 255, 0.20)";
                         ctx.beginPath();
                         ctx.arc(tx + ts * 0.35, ty + ts * 0.35, ts * 0.18, 0, Math.PI * 2);
@@ -96,7 +98,7 @@ window.GameRenderer = {
             }
         }
 
-        // Ambient Floating Biome Spores / Embers / Juice Droplets
+        // Ambient Floating Biome Spores / Embers
         ctx.fillStyle = stageCfg.ambientParticleColor;
         for (let i = 0; i < this.ambientParticles.length; i++) {
             const ap = this.ambientParticles[i];
@@ -128,7 +130,7 @@ window.GameRenderer = {
             ctx.restore();
         }
 
-        // Draw 9 Distinct Arthropod / Bug Species & Stage Boss
+        // Draw 15 Level-Tiered Bug Species & Stage Boss
         for (let i = 0; i < state.enemies.length; i++) {
             const e = state.enemies[i];
             if (e.x < viewLeft - 130 || e.x > viewRight + 130 || e.y < viewTop - 130 || e.y > viewBottom + 130) continue;
@@ -151,8 +153,35 @@ window.GameRenderer = {
             ctx.restore();
         }
 
-        // Draw Player Worm with 10 Radically Distinct Morphologies
+        // Draw Player Worm with 10 Radically Distinct Morphologies & Invulnerability Shield
         this.drawPlayerWorm(ctx, state.player, time);
+
+        // Draw Glowing Crescent Fang Slash Arcs (state.slashEffects)
+        if (state.slashEffects && state.slashEffects.length) {
+            for (let i = 0; i < state.slashEffects.length; i++) {
+                const sl = state.slashEffects[i];
+                const alpha = Math.max(0, sl.life / sl.maxLife);
+                ctx.save();
+                ctx.translate(sl.x, sl.y);
+                ctx.rotate(sl.angle);
+                ctx.globalAlpha = alpha;
+                ctx.strokeStyle = sl.color || "#fbbf24";
+                ctx.shadowColor = sl.color || "#fbbf24";
+                ctx.shadowBlur = 16;
+                ctx.lineWidth = 6;
+                ctx.lineCap = "round";
+                ctx.beginPath();
+                ctx.arc(-8, 0, sl.r * (1.15 - alpha * 0.25), -Math.PI * 0.42, Math.PI * 0.42);
+                ctx.stroke();
+
+                ctx.strokeStyle = "#ffffff";
+                ctx.lineWidth = 2.5;
+                ctx.beginPath();
+                ctx.arc(-4, 0, sl.r * (1.05 - alpha * 0.20), -Math.PI * 0.32, Math.PI * 0.32);
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
 
         // Draw Floating Combat / DNA / Deflect Popups
         for (let i = 0; i < state.popups.length; i++) {
@@ -189,22 +218,56 @@ window.GameRenderer = {
 
         // Subterranean Fog-of-War Vignette
         const hasSightBuff = state.player.buffTimer > 0 && state.player.buffType === "sight";
-        const sightRadius = hasSightBuff ? Math.max(w, h) * 0.76 : Math.max(w, h) * 0.50;
+        const sightRadius = hasSightBuff ? Math.max(w, h) * 0.76 : Math.max(w, h) * 0.52;
         const grad = ctx.createRadialGradient(w / 2, h / 2, sightRadius * 0.36, w / 2, h / 2, sightRadius);
         grad.addColorStop(0, "rgba(0,0,0,0)");
-        grad.addColorStop(1, stageCfg.id === 1 ? "rgba(25, 12, 4, 0.48)" : "rgba(4, 6, 10, 0.82)");
+        grad.addColorStop(1, stageCfg.id === 1 ? "rgba(25, 12, 4, 0.45)" : "rgba(4, 6, 10, 0.80)");
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, w, h);
 
+        // Draw Top-Center Kill Frenzy Combo Banner & Level Progress Bar
+        this.drawComboAndLevelOverlay(ctx, w, h, state, stageCfg, time);
+
+        // Draw Boss Compass Arrow
         this.drawBossCompass(ctx, w, h, state, time);
+
+        // Draw Corner Subterranean Tunnel Radar (Mini-Map)
+        this.drawSubterraneanRadar(ctx, w, h, state, stageCfg, time);
     },
 
     // ------------------------------------------------------------------------
-    // 2. BIOME BACKDROP ART, DISTINCT TILES & BUBBLING LAVA / HAZARD POOLS
+    // 2. GOLDEN AMBER TREASURE BLOCKS, BIOME TILES & LAVA POOLS
     // ------------------------------------------------------------------------
+    drawGoldenAmberTile(ctx, tx, ty, ts, stageCfg, time) {
+        ctx.fillStyle = stageCfg.tilePrimary;
+        ctx.fillRect(tx, ty, ts + 0.5, ts + 0.5);
+
+        const pulse = 1 + Math.sin(time * 6) * 0.08;
+        ctx.save();
+        ctx.translate(tx + ts / 2, ty + ts / 2);
+        ctx.scale(pulse, pulse);
+        ctx.shadowColor = "#fbbf24";
+        ctx.shadowBlur = 16;
+
+        // Glowing Golden Amber Octagon Chest
+        ctx.fillStyle = "#f59e0b";
+        ctx.strokeStyle = "#fef08a";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, ts * 0.38, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#fef9c3";
+        ctx.font = "bold 15px 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("🎁", 0, 1);
+        ctx.restore();
+    },
+
     drawBiomeBackdropArt(ctx, stageCfg, mapW, mapH, time) {
         if (stageCfg.id === 1) {
-            // Giant Woody Apple Stem & Green Orchard Leaf at the top of the Apple
             ctx.fillStyle = "#5c3a18";
             ctx.fillRect(mapW * 0.48, -95, 34, 140);
             ctx.fillStyle = "#22c55e";
@@ -215,7 +278,6 @@ window.GameRenderer = {
             ctx.fill();
             ctx.stroke();
         } else if (stageCfg.id === 5) {
-            // Glowing Tectonic Magma Fissure Lines across the cavern floor
             ctx.strokeStyle = "rgba(255, 77, 0, 0.25)";
             ctx.lineWidth = 6;
             for (let i = 1; i < 6; i++) {
@@ -239,14 +301,12 @@ window.GameRenderer = {
 
         const st = stageCfg.tileStyle;
         if (st === "apple_cells") {
-            // Stage 1: Rounded Juicy Golden Apple Pulp Cells & Nectar Droplets
             ctx.fillStyle = "rgba(255, 250, 205, 0.36)";
             ctx.beginPath();
             ctx.arc(tx + ts * 0.34, ty + ts * 0.36, ts * 0.23, 0, Math.PI * 2);
             ctx.arc(tx + ts * 0.72, ty + ts * 0.68, ts * 0.17, 0, Math.PI * 2);
             ctx.fill();
         } else if (st === "soil_roots") {
-            // Stage 2: Deep Burrow Vertical Root Striations & Knotty Wood Fibers
             ctx.strokeStyle = "rgba(145, 185, 75, 0.24)";
             ctx.lineWidth = 1.5;
             const wave = ((r * 17 + c * 31) % 10) - 5;
@@ -266,7 +326,6 @@ window.GameRenderer = {
                 ctx.stroke();
             }
         } else if (st === "fungal_veins") {
-            // Stage 3: Pulsing Bioluminescent Cyan Mycelium Networks
             ctx.strokeStyle = "rgba(0, 245, 212, 0.42)";
             ctx.lineWidth = 2;
             ctx.beginPath();
@@ -279,7 +338,6 @@ window.GameRenderer = {
             ctx.arc(tx + ts * 0.5, ty + ts * 0.25, 2.5, 0, Math.PI * 2);
             ctx.fill();
         } else if (st === "crystal_geode") {
-            // Stage 4: Faceted Amethyst Polygons & Shimmering Seams
             ctx.strokeStyle = "rgba(224, 170, 255, 0.42)";
             ctx.lineWidth = 1.5;
             ctx.beginPath();
@@ -289,7 +347,6 @@ window.GameRenderer = {
             ctx.closePath();
             ctx.stroke();
         } else if (st === "magma_basalt") {
-            // Stage 5: Charred Volcanic Obsidian with Glowing Molten Lava Cracks
             ctx.strokeStyle = "#ff5400";
             ctx.lineWidth = 2.2;
             ctx.beginPath();
@@ -308,7 +365,6 @@ window.GameRenderer = {
         ctx.strokeRect(tx + 2, ty + 2, ts - 4, ts - 4);
 
         if (stageCfg.id === 1) {
-            // Glossy Dark Apple Seed Embedded in Woody Core Chamber
             ctx.fillStyle = "#2b1606";
             ctx.beginPath();
             ctx.ellipse(tx + ts / 2, ty + ts / 2, ts * 0.28, ts * 0.16, 0.5, 0, Math.PI * 2);
@@ -318,7 +374,6 @@ window.GameRenderer = {
             ctx.arc(tx + ts * 0.44, ty + ts * 0.44, 3, 0, Math.PI * 2);
             ctx.fill();
         } else if (stageCfg.id === 4) {
-            // Protruding Amethyst Crystal Spike Block
             ctx.fillStyle = "#e0aaff";
             ctx.beginPath();
             ctx.moveTo(tx + 8, ty + ts - 6);
@@ -337,7 +392,6 @@ window.GameRenderer = {
     drawHazardTile(ctx, tx, ty, ts, stageCfg, r, c, time) {
         const bubble = Math.sin(time * 5 + r * 3 + c * 7) * 3.5;
         if (stageCfg.hazardType === "lava_pool") {
-            // Stage 5: Bubbling Molten Lava Pool!
             ctx.fillStyle = "#b91c1c";
             ctx.fillRect(tx, ty, ts + 0.5, ts + 0.5);
             ctx.fillStyle = "#ff5400";
@@ -349,7 +403,6 @@ window.GameRenderer = {
             ctx.arc(tx + ts * 0.45, ty + ts * 0.48, Math.max(3, ts * 0.20 + bubble), 0, Math.PI * 2);
             ctx.fill();
         } else if (stageCfg.hazardType === "spore_pool") {
-            // Stage 3: Bubbling Acid Spore Pool
             ctx.fillStyle = "#064e3b";
             ctx.fillRect(tx, ty, ts + 0.5, ts + 0.5);
             ctx.fillStyle = "#00f5d4";
@@ -357,7 +410,6 @@ window.GameRenderer = {
             ctx.arc(tx + ts * 0.5, ty + ts * 0.5, Math.max(4, ts * 0.25 + bubble), 0, Math.PI * 2);
             ctx.fill();
         } else {
-            // Stage 4: Razor Crystal Floor Trap
             ctx.fillStyle = "#2e1065";
             ctx.fillRect(tx, ty, ts + 0.5, ts + 0.5);
             ctx.fillStyle = "#f0abfc";
@@ -371,9 +423,6 @@ window.GameRenderer = {
         }
     },
 
-    // ------------------------------------------------------------------------
-    // 3. 5-CAP GLOWING MUSHROOM CLUSTERS & SOIL NUTRIENTS
-    // ------------------------------------------------------------------------
     drawNutrientItem(ctx, f, stageCfg, time) {
         ctx.save();
         ctx.translate(f.x, f.y);
@@ -411,7 +460,7 @@ window.GameRenderer = {
     },
 
     // ------------------------------------------------------------------------
-    // 4. 9 FULL-DETAIL ARTHROPOD / BUG SPECIES & NUMERIC HP HUD
+    // 3. 9 ARTHROPOD SPECIES & COLOR-CODED LEVEL-GATE / YIELD HUD
     // ------------------------------------------------------------------------
     drawBugEntity(ctx, e, player, time) {
         ctx.save();
@@ -430,10 +479,9 @@ window.GameRenderer = {
             ctx.restore();
         }
 
-        // Dashed threat ring
         ctx.save();
-        ctx.strokeStyle = (e.level >= player.level + 2) ? "rgba(239, 68, 68, 0.75)" : "rgba(248, 113, 113, 0.35)";
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = (e.level > player.level) ? "rgba(239, 68, 68, 0.85)" : ((player.level - e.level >= 2) ? "rgba(148, 163, 184, 0.35)" : "rgba(74, 222, 128, 0.55)");
+        ctx.lineWidth = 1.6;
         ctx.setLineDash([5, 5]);
         ctx.beginPath();
         ctx.arc(0, 0, e.size * 1.35, 0, Math.PI * 2);
@@ -443,7 +491,7 @@ window.GameRenderer = {
         ctx.save();
         ctx.rotate(e.angle);
         const r = e.size;
-        const walkSwing = Math.sin(time * 12 + e.idNum) * 0.28;
+        const walkSwing = (e.stunTimer > 0) ? 0 : Math.sin(time * 12 + e.idNum) * 0.28;
 
         switch (e.bodyType) {
             case "spider": this.drawSpiderBody(ctx, r, e.color, e.accent, walkSwing); break;
@@ -458,7 +506,7 @@ window.GameRenderer = {
         }
         ctx.restore();
 
-        this.drawBugHUD(ctx, e, player);
+        this.drawBugHUD(ctx, e, player, time);
         ctx.restore();
     },
 
@@ -682,27 +730,42 @@ window.GameRenderer = {
         }
     },
 
-    drawBugHUD(ctx, e, player) {
+    drawBugHUD(ctx, e, player, time) {
         const topY = -e.size * 1.45 - 10;
-        const lvDiff = e.level - player.level;
-        const hasShield = lvDiff >= 2 && (player.combatPowerTier || 1) < Math.ceil(e.level * 0.45);
+        const enemyHigher = e.level > player.level;
+        const lvBelow = player.level - e.level;
         ctx.textAlign = "center";
 
-        if (e.aura) {
+        if (e.stunTimer > 0) {
+            ctx.font = "bold 12px 'Segoe UI', sans-serif";
+            ctx.fillStyle = "#fde047";
+            ctx.fillText("💫 STUNNED!", 0, topY - 26);
+        } else if (e.aura) {
             ctx.font = "bold 10px 'Segoe UI', sans-serif";
             ctx.fillStyle = "#38bdf8";
             ctx.fillText(`[${e.aura}]`, 0, topY - 26);
         }
 
-        ctx.font = "600 10px 'Segoe UI', sans-serif";
-        ctx.fillStyle = e.isBoss ? "#f43f5e" : (hasShield ? "#fca5a5" : "#4ade80");
-        ctx.fillText(e.isBoss ? "APEX STRATUM BOSS" : (hasShield ? "🛡️ ARMORED THREAT (UPGRADE DNA)" : "Subterranean Prey"), 0, topY - 14);
+        ctx.font = "700 10px 'Segoe UI', sans-serif";
+        if (e.isBoss) {
+            ctx.fillStyle = "#f43f5e";
+            ctx.fillText(enemyHigher ? `👑 BOSS • 🛡️ NEED LV.${e.level}!` : "👑 APEX STRATUM BOSS", 0, topY - 14);
+        } else if (enemyHigher) {
+            ctx.fillStyle = "#f87171";
+            ctx.fillText(`🔴 🛡️ NEED LV.${e.level} TO HUNT!`, 0, topY - 14);
+        } else if (lvBelow >= 2) {
+            ctx.fillStyle = "#94a3b8";
+            ctx.fillText(`⬇️ LOW-LV PREY (${lvBelow >= 3 ? "10%" : "30%"} XP)`, 0, topY - 14);
+        } else {
+            ctx.fillStyle = "#4ade80";
+            ctx.fillText(e.isElite ? "⭐ ELITE PREY (100% XP)" : "🎯 PRIME PREY (100% XP)", 0, topY - 14);
+        }
 
         ctx.font = "bold 12px 'Segoe UI', sans-serif";
-        ctx.fillStyle = lvDiff >= 2 ? "#f87171" : (lvDiff >= 0 ? "#facc15" : "#a3e635");
+        ctx.fillStyle = enemyHigher ? "#f87171" : (lvBelow >= 2 ? "#94a3b8" : "#a3e635");
         ctx.shadowColor = "#000";
         ctx.shadowBlur = 4;
-        ctx.fillText(`${e.name} • Lv.${e.level}${hasShield ? " 🛡️" : ""}`, 0, topY - 1);
+        ctx.fillText(`${e.name} • Lv.${e.level}${enemyHigher ? " 🛡️" : ""}`, 0, topY - 1);
         ctx.shadowBlur = 0;
 
         const barW = Math.max(66, e.size * 2.2);
@@ -710,7 +773,7 @@ window.GameRenderer = {
         const hpPct = Math.max(0, Math.min(1, e.hp / e.maxHp));
         ctx.fillStyle = "rgba(0, 0, 0, 0.78)";
         ctx.fillRect(-barW / 2, topY + 4, barW, barH);
-        ctx.fillStyle = e.isBoss ? "#e11d48" : (lvDiff >= 2 ? "#ef4444" : "#f97316");
+        ctx.fillStyle = e.isBoss ? "#e11d48" : (enemyHigher ? "#ef4444" : (lvBelow >= 2 ? "#64748b" : "#22c55e"));
         ctx.fillRect(-barW / 2 + 1, topY + 5, (barW - 2) * hpPct, barH - 2);
 
         ctx.font = "bold 9px 'Segoe UI', sans-serif";
@@ -719,7 +782,7 @@ window.GameRenderer = {
     },
 
     // ------------------------------------------------------------------------
-    // 5. 10 RADICALLY DISTINCT PLAYER WORM GEOMETRIES (UNIQUE BODIES & HEADS!)
+    // 4. 10 RADICALLY DISTINCT PLAYER WORM GEOMETRIES & I-FRAME SHIELD
     // ------------------------------------------------------------------------
     drawPlayerWorm(ctx, p, time) {
         const pal = window.GameData.PALETTES.find(x => x.id === p.paletteId) || window.GameData.PALETTES[0];
@@ -727,14 +790,16 @@ window.GameRenderer = {
 
         ctx.save();
 
-        if (p.dashTimer > 0) {
+        // Tectonic Dash or 0.65s Invulnerability Shield Bubble
+        if (p.dashTimer > 0 || p.invulnTimer > 0) {
             ctx.save();
-            ctx.shadowColor = "#f59e0b";
-            ctx.shadowBlur = 24;
-            ctx.strokeStyle = "rgba(251, 191, 36, 0.9)";
-            ctx.lineWidth = 4;
+            const isDash = p.dashTimer > 0;
+            ctx.shadowColor = isDash ? "#f59e0b" : "#38bdf8";
+            ctx.shadowBlur = 20;
+            ctx.strokeStyle = isDash ? "rgba(251, 191, 36, 0.9)" : "rgba(56, 189, 248, 0.75)";
+            ctx.lineWidth = isDash ? 4 : 2.5;
             ctx.beginPath();
-            ctx.arc(p.x, p.y, p.baseRadius * 1.95, 0, Math.PI * 2);
+            ctx.arc(p.x, p.y, p.baseRadius * 1.85, 0, Math.PI * 2);
             ctx.stroke();
             ctx.restore();
         }
@@ -751,7 +816,6 @@ window.GameRenderer = {
             ctx.translate(seg.x, seg.y);
             ctx.rotate(angle);
 
-            // 1. LATERAL APPENDAGES (LEGS / WINGS / MANTA FINS / BONE TENTACLES / SAW SPIKES)
             ctx.strokeStyle = pal.accent;
             ctx.fillStyle = pal.accent;
             ctx.lineWidth = 2.5;
@@ -805,7 +869,6 @@ window.GameRenderer = {
                 }
             }
             if (mId === "hornet" && i === p.segments.length - 1) {
-                // Sharp Rear Wasp Stinger on Tail Segment!
                 ctx.fillStyle = "#171717";
                 ctx.beginPath();
                 ctx.moveTo(-r * 0.6, -r * 0.35);
@@ -815,13 +878,11 @@ window.GameRenderer = {
                 ctx.fill();
             }
 
-            // 2. DISTINCT SEGMENT BODY GEOMETRY FOR EACH OF THE 10 MORPHOLOGIES
             ctx.fillStyle = pal.body;
             ctx.strokeStyle = pal.border;
             ctx.lineWidth = 2.5;
 
             if (mId === "armored" || organ === "chitin") {
-                // Heavy Hexagonal Tank Carapace Plate
                 ctx.beginPath();
                 ctx.moveTo(r * 0.95, -r * 0.72);
                 ctx.lineTo(r * 0.95, r * 0.72);
@@ -831,7 +892,6 @@ window.GameRenderer = {
                 ctx.fill();
                 ctx.stroke();
             } else if (mId === "crystal") {
-                // 6-Sided Diamond Quartz Shard Segment
                 ctx.fillStyle = pal.core;
                 ctx.beginPath();
                 ctx.moveTo(r * 1.3, 0);
@@ -842,7 +902,6 @@ window.GameRenderer = {
                 ctx.fill();
                 ctx.stroke();
             } else if (mId === "spiked") {
-                // Jagged Saw-Tooth Predator Segment
                 ctx.beginPath();
                 ctx.moveTo(r * 1.22, 0);
                 ctx.lineTo(-r * 0.88, r * 1.16);
@@ -852,7 +911,6 @@ window.GameRenderer = {
                 ctx.fill();
                 ctx.stroke();
             } else if (mId === "abyssal") {
-                // Skeletal Bone Ribcage & Spine Vertebra
                 ctx.fillStyle = "#e2e8f0";
                 ctx.strokeStyle = "#0f172a";
                 ctx.fillRect(-r * 0.75, -r * 0.32, r * 1.5, r * 0.64);
@@ -861,7 +919,6 @@ window.GameRenderer = {
                 ctx.fill();
                 ctx.stroke();
             } else if (mId === "magma") {
-                // Cracked Volcanic Obsidian Boulder with Molten Lava Core
                 ctx.fillStyle = "#1c1917";
                 ctx.strokeStyle = "#ff5400";
                 ctx.beginPath();
@@ -873,7 +930,6 @@ window.GameRenderer = {
                 ctx.arc(0, 0, r * 0.56, 0, Math.PI * 2);
                 ctx.fill();
             } else if (mId === "hornet") {
-                // Black & Yellow Wasp Striped Abdomen Segment
                 ctx.fillStyle = (i % 2 === 0) ? "#facc15" : "#171717";
                 ctx.strokeStyle = "#422006";
                 ctx.beginPath();
@@ -881,7 +937,6 @@ window.GameRenderer = {
                 ctx.fill();
                 ctx.stroke();
             } else {
-                // Soft Caterpillar / Sea-Angel / Cosmic Dragon Segment
                 ctx.beginPath();
                 ctx.arc(0, 0, r, 0, Math.PI * 2);
                 ctx.fill();
@@ -895,7 +950,6 @@ window.GameRenderer = {
                 }
             }
 
-            // 3. DISTINCT HEAD JAWS, HORNS, DRILLS & EYES ON SEGMENT 0
             if (i === 0) {
                 this.drawPlayerHeadDetails(ctx, r, p, pal, mId, time);
             }
@@ -908,7 +962,7 @@ window.GameRenderer = {
         ctx.fillStyle = "#34d399";
         ctx.shadowColor = "#000";
         ctx.shadowBlur = 4;
-        ctx.fillText(`🐛 ${p.name} (Lv.${p.level} • Tier ${p.combatPowerTier || 1})`, p.x, p.y - p.baseRadius - 15);
+        ctx.fillText(`🐛 ${p.name} (Lv.${p.level})`, p.x, p.y - p.baseRadius - 15);
         ctx.restore();
 
         ctx.restore();
@@ -918,7 +972,6 @@ window.GameRenderer = {
         const bite = Math.abs(Math.sin(time * 8)) * 0.22 + (p.dashTimer > 0 ? 0.35 : 0);
 
         if (mId === "crystal") {
-            // Spinning Diamond Drill-Cone Head!
             ctx.fillStyle = "#f3e8ff";
             ctx.strokeStyle = "#7e22ce";
             ctx.beginPath();
@@ -929,7 +982,6 @@ window.GameRenderer = {
             ctx.fill();
             ctx.stroke();
         } else {
-            // Articulated Mandibles / Fangs
             ctx.fillStyle = (mId === "venomous") ? "#4ade80" : ((mId === "magma") ? "#ffbe0b" : "#f8fafc");
             ctx.strokeStyle = pal.border;
             ctx.lineWidth = 2;
@@ -948,7 +1000,6 @@ window.GameRenderer = {
             }
         }
 
-        // Eyes (6 Glowing Red Eyes for Bone Stalker, Compound Eyes for Hornet, Expressive Eyes for others)
         for (let side = -1; side <= 1; side += 2) {
             ctx.fillStyle = (mId === "abyssal" || mId === "magma") ? "#ef4444" : "#ffffff";
             ctx.beginPath();
@@ -962,8 +1013,122 @@ window.GameRenderer = {
     },
 
     // ------------------------------------------------------------------------
-    // 6. BOSS COMPASS, MENU PREVIEW & FULL APPLE-FALL / STRATUM CUTSCENES
+    // 5. TOP LEVEL XP BAR, COMBO BANNER & CORNER SUBTERRANEAN RADAR MINI-MAP
     // ------------------------------------------------------------------------
+    drawComboAndLevelOverlay(ctx, w, h, state, stageCfg, time) {
+        const p = state.player;
+        const barW = Math.min(420, w * 0.68);
+        const barH = 14;
+        const bx = (w - barW) / 2;
+        const by = 48;
+
+        ctx.save();
+        ctx.fillStyle = "rgba(10, 8, 6, 0.85)";
+        ctx.strokeStyle = "rgba(245, 158, 11, 0.55)";
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(bx, by, barW, barH);
+        ctx.strokeRect(bx, by, barW, barH);
+
+        const isAtCap = p.level >= stageCfg.levelCap;
+        const xpPct = isAtCap ? 1.0 : Math.max(0, Math.min(1, p.xp / Math.max(1, p.xpToNext)));
+        ctx.fillStyle = isAtCap ? "#10b981" : "#f59e0b";
+        ctx.fillRect(bx + 1, by + 1, (barW - 2) * xpPct, barH - 2);
+
+        ctx.font = "bold 10px 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#ffffff";
+        const elKills = `${state.stageEliteKills || 0}/${stageCfg.reqEliteKills || 2}`;
+        ctx.fillText(
+            isAtCap
+                ? `👑 MAX STAGE LV.${p.level} REACHED • Elite Kills: ${elKills} • Upgrades: ${p.upgradeCount}/${stageCfg.reqUpgrades}`
+                : `⭐ LV.${p.level} → LV.${p.level + 1} (${Math.floor(p.xp)}/${p.xpToNext} XP) • Stage Cap: Lv.${stageCfg.levelCap} • Elite Kills: ${elKills}`,
+            w / 2,
+            by + 11
+        );
+
+        // Glowing Kill Frenzy Combo Banner
+        if (state.comboCount >= 2 && state.comboTimer > 0) {
+            const bonusPct = (state.comboCount - 1) * 25;
+            ctx.font = "900 15px 'Segoe UI', sans-serif";
+            ctx.fillStyle = "#fbbf24";
+            ctx.shadowColor = "#f59e0b";
+            ctx.shadowBlur = 10;
+            ctx.fillText(`🔥 ${state.comboCount}x HUNT FRENZY! (+${bonusPct}% DNA • ${state.comboTimer.toFixed(1)}s)`, w / 2, by + 32);
+        }
+        ctx.restore();
+    },
+
+    drawSubterraneanRadar(ctx, w, h, state, stageCfg, time) {
+        if (w < 500) return;
+        const mapSize = 112;
+        const mx = w - mapSize - 16;
+        const my = h - mapSize - 16;
+
+        ctx.save();
+        ctx.fillStyle = "rgba(10, 8, 6, 0.88)";
+        ctx.strokeStyle = "#d97706";
+        ctx.lineWidth = 2;
+        ctx.fillRect(mx, my, mapSize, mapSize);
+        ctx.strokeRect(mx, my, mapSize, mapSize);
+
+        const scaleX = mapSize / (state.gridCols * state.tileSize);
+        const scaleY = mapSize / (state.gridRows * state.tileSize);
+
+        // Draw Carved Tunnels & Golden Amber Blocks on Radar
+        for (let r = 0; r < state.gridRows; r += 2) {
+            const row = state.grid[r];
+            if (!row) continue;
+            for (let c = 0; c < state.gridCols; c += 2) {
+                const cell = row[c];
+                const rx = mx + c * state.tileSize * scaleX;
+                const ry = my + r * state.tileSize * scaleY;
+                if (cell === 0) {
+                    ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+                    ctx.fillRect(rx, ry, 3, 3);
+                } else if (cell === 5) {
+                    ctx.fillStyle = "#fbbf24";
+                    ctx.fillRect(rx - 1, ry - 1, 4, 4);
+                }
+            }
+        }
+
+        // Draw Glowing Buff Clusters (Cyan Dots)
+        ctx.fillStyle = stageCfg.specialClusterColor || "#00f5d4";
+        for (let i = 0; i < state.foods.length; i++) {
+            const f = state.foods[i];
+            if (!f.isSpecialCluster) continue;
+            ctx.fillRect(mx + f.x * scaleX - 1.5, my + f.y * scaleY - 1.5, 3, 3);
+        }
+
+        // Draw Bugs (Green = Huntable, Red = Higher Level Threat, Pulsing Pink = Boss)
+        for (let i = 0; i < state.enemies.length; i++) {
+            const e = state.enemies[i];
+            const ex = mx + e.x * scaleX;
+            const ey = my + e.y * scaleY;
+            if (e.isBoss) {
+                ctx.fillStyle = "#f43f5e";
+                ctx.beginPath();
+                ctx.arc(ex, ey, 4.5, 0, Math.PI * 2);
+                ctx.fill();
+            } else {
+                ctx.fillStyle = (e.level > state.player.level) ? "#ef4444" : ((state.player.level - e.level >= 2) ? "#64748b" : "#4ade80");
+                ctx.fillRect(ex - 1.5, ey - 1.5, 3, 3);
+            }
+        }
+
+        // Draw Player Dot
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(mx + state.player.x * scaleX, my + state.player.y * scaleY, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = "bold 9px 'Segoe UI', sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#fde68a";
+        ctx.fillText("📡 RADAR (🎁=Amber)", mx + 4, my - 5);
+        ctx.restore();
+    },
+
     drawBossCompass(ctx, w, h, state, time) {
         const boss = state.enemies.find(e => e.isBoss);
         if (!boss) return;
@@ -1033,7 +1198,8 @@ window.GameRenderer = {
             mouthId,
             segmentOrgans: segmentOrgans || [],
             segments: dummySegments,
-            dashTimer: 0
+            dashTimer: 0,
+            invulnTimer: 0
         }, time);
     },
 
@@ -1052,7 +1218,6 @@ window.GameRenderer = {
             ctx.fillStyle = skyGrad;
             ctx.fillRect(0, 0, w, h);
 
-            // Tree Branch & Leaf Canopy
             ctx.fillStyle = "#4a2c11";
             ctx.fillRect(0, h * 0.14, w * 0.58, 22);
             ctx.fillStyle = "#15803d";
@@ -1142,7 +1307,6 @@ window.GameRenderer = {
         ctx.fillStyle = "#f8fafc";
         ctx.fillText(cutsceneState.caption || "", w / 2, h - 48);
         ctx.font = "bold 13px 'Segoe UI', sans-serif";
-        ctx.fillStyle = "#34d399";
         ctx.fillText(cutsceneState.nextTitle || "", w / 2, h - 22);
         ctx.restore();
     }
