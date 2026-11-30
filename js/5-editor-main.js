@@ -1,5 +1,5 @@
 // ============================================================================
-// SPORELING v5.3: AUTO-SAVE, COMBO DOPAMINE HUD, ANTI-STUCK WASD & MAIN LOOP
+// SPORELING v5.5: STRICT STAGE LOCKS, S1-S2 STARTER SLOTS & VICTORY SCREEN
 // File: js/5-editor-main.js — PART 1 OF 2 (PASTE THIS FIRST)
 // ============================================================================
 
@@ -10,7 +10,7 @@ window.GameMain = {
     previewCtx: null,
     lastTime: 0,
     elapsedTime: 0,
-    saveKey: "deep_burrow_v53_save",
+    saveKey: "deep_burrow_v55_highscore",
 
     input: {
         keys: {},
@@ -29,6 +29,7 @@ window.GameMain = {
         stageIndex: 0,
         stageXP: 0,
         stageKills: 0,
+        stageEliteKills: 0,
         currentDepthMeters: 0,
         bestDepthMeters: 0,
         score: 0,
@@ -53,6 +54,7 @@ window.GameMain = {
             duration: 3.8,
             fromStageIdx: 0,
             toStageIdx: 1,
+            isVictory: false,
             type: "apple_fall",
             title: "",
             caption: "",
@@ -63,18 +65,18 @@ window.GameMain = {
             name: "Apple Burrower",
             level: 1,
             xp: 0,
-            xpToNext: 80,
-            dna: 25,
+            xpToNext: 130,
+            dna: 15, // Balanced starter DNA (must hunt in Stage 1 to buy your first 25 DNA organ!)
             upgradeCount: 0,
             combatPowerTier: 1,
-            hp: 110,
-            maxHp: 110,
-            hpRegen: 1.5,
-            biteDmg: 18,
-            moveSpeed: 165,
+            hp: 105,
+            maxHp: 105,
+            hpRegen: 1.2,
+            biteDmg: 16,
+            moveSpeed: 162,
             drillPower: 1.0,
             armorReduction: 0,
-            baseRadius: 16,
+            baseRadius: 15,
             x: 500,
             y: 500,
             angle: 0,
@@ -82,14 +84,12 @@ window.GameMain = {
             morphologyId: "segmented",
             unlockedMorphologies: ["segmented"],
             mouthId: "crusher",
-            segmentOrgans: ["none", "none", "none", "none", "none", "none"],
+            // Start at Level 1 as a tiny 3-segment larva (Head + S1 + S2)!
+            segmentOrgans: ["none", "none", "none"],
             segments: [
                 { x: 500, y: 500 },
                 { x: 484, y: 500 },
-                { x: 468, y: 500 },
-                { x: 452, y: 500 },
-                { x: 436, y: 500 },
-                { x: 420, y: 500 }
+                { x: 468, y: 500 }
             ],
             skillCooldown: 0,
             dashTimer: 0,
@@ -120,20 +120,19 @@ window.GameMain = {
         this.bindInputs();
         window.GameCombat.recalcPlayerStats(this.state.player, this.state.stageIndex);
         this.buildCustomizerUI();
-        window.GameCombat.initStageWorld(this.state, this.state.stageIndex);
+        window.GameCombat.initStageWorld(this.state, 0);
 
         this.lastTime = performance.now();
         requestAnimationFrame((ts) => this.loop(ts));
     },
 
+    // Only save Cosmetic Name/Palette & Best Depth Record (NEVER leak endgame morphologies into Stage 1!)
     saveProgress() {
         try {
             const p = this.state.player;
             const data = {
                 name: p.name,
                 paletteId: p.paletteId,
-                morphologyId: p.morphologyId,
-                unlockedMorphologies: p.unlockedMorphologies,
                 mouthId: p.mouthId,
                 bestDepthMeters: Math.max(this.state.bestDepthMeters || 0, this.state.currentDepthMeters || 0)
             };
@@ -144,18 +143,14 @@ window.GameMain = {
 
     loadSavedProgress() {
         try {
+            // Clear old v5.3 save key that leaked Cosmic Dragon into Stage 1
+            localStorage.removeItem("deep_burrow_v53_save");
             const raw = localStorage.getItem(this.saveKey);
             if (!raw) return;
             const data = JSON.parse(raw);
             const p = this.state.player;
             if (data.name) p.name = data.name;
             if (data.paletteId) p.paletteId = data.paletteId;
-            if (Array.isArray(data.unlockedMorphologies) && data.unlockedMorphologies.length) {
-                p.unlockedMorphologies = data.unlockedMorphologies;
-            }
-            if (data.morphologyId && p.unlockedMorphologies.includes(data.morphologyId)) {
-                p.morphologyId = data.morphologyId;
-            }
             if (data.mouthId) p.mouthId = data.mouthId;
             if (typeof data.bestDepthMeters === "number") {
                 this.state.bestDepthMeters = data.bestDepthMeters;
@@ -177,7 +172,7 @@ window.GameMain = {
     },
 
     // ------------------------------------------------------------------------
-    // 1. BULLETPROOF WASD CONTROLLER (FIXED SYNTAX & ZERO STUCK KEYS!)
+    // 1. BULLETPROOF WASD CONTROLLER
     // ------------------------------------------------------------------------
     bindInputs() {
         const syncCleanAxes = () => {
@@ -330,14 +325,14 @@ window.GameMain = {
         if (p.biteTimer > 0.08) return;
         p.biteTimer = 0;
 
-        const jawX = p.x + Math.cos(p.angle) * (p.baseRadius + 24);
-        const jawY = p.y + Math.sin(p.angle) * (p.baseRadius + 24);
+        const jawX = p.x + Math.cos(p.angle) * (p.baseRadius + 22);
+        const jawY = p.y + Math.sin(p.angle) * (p.baseRadius + 22);
         if (!this.state.slashEffects) this.state.slashEffects = [];
         this.state.slashEffects.push({
             x: jawX,
             y: jawY,
             angle: p.angle,
-            r: p.baseRadius + 24,
+            r: p.baseRadius + 22,
             color: "#fbbf24",
             life: 0.22,
             maxLife: 0.22
@@ -345,7 +340,7 @@ window.GameMain = {
         this.state.camera.shake = Math.max(this.state.camera.shake || 0, 4);
         if (window.GameAudio) window.GameAudio.playSFX("eat");
     },// ------------------------------------------------------------------------
-    // 2. STAGE-GATED DNA EVOLUTION SHOP, AUTO-SAVE & SEGMENT CUSTOMIZER
+    // 2. STRICT STAGE-GATED DNA EVOLUTION SHOP & SEGMENT CUSTOMIZER
     // ------------------------------------------------------------------------
     buildCustomizerUI() {
         const p = this.state.player;
@@ -384,12 +379,12 @@ window.GameMain = {
 
         const btnAdBoost = document.getElementById("btn-ad-boost");
         if (btnAdBoost) {
-            btnAdBoost.textContent = "🎁 Watch Short Ad: +45 🧬 DNA & +90 Evolution XP";
+            btnAdBoost.textContent = "🎁 Watch Short Ad: +30 🧬 DNA & +45 Evolution XP";
             btnAdBoost.addEventListener("click", () => {
                 if (!window.PortalSDK) return;
                 window.PortalSDK.requestRewardedAd(() => {
-                    p.dna += 45;
-                    window.GameCombat.grantXP(this.state, 90);
+                    p.dna += 30;
+                    window.GameCombat.grantXP(this.state, 45);
                     this.refreshModalAll();
                     if (window.GameAudio) window.GameAudio.playSFX("evolve");
                 });
@@ -407,7 +402,7 @@ window.GameMain = {
                 if (!window.PortalSDK) return;
                 window.PortalSDK.requestRewardedAd(() => {
                     p.hp = p.maxHp;
-                    p.dna += 30;
+                    p.dna += 20;
                     p.invulnTimer = 2.0;
                     this.clearAllInputs();
                     document.getElementById("gameover-modal").classList.add("hidden");
@@ -440,7 +435,7 @@ window.GameMain = {
             const cfg = window.GameData.STAGES[this.state.stageIndex] || window.GameData.STAGES[0];
             const maxStageTier = window.GameCombat.getStageMaxTier
                 ? window.GameCombat.getStageMaxTier(this.state.stageIndex)
-                : 10;
+                : 2;
             banner.innerHTML = `
                 <span>🧬 DNA: <strong style="color:#34d399;font-size:14px;">${p.dna}</strong></span>
                 <span>⚔️ Bite: <strong style="color:#fbbf24">${p.biteDmg}</strong> • ❤️ HP: <strong>${p.maxHp}</strong> • 🛡️ Tier: <strong>${p.combatPowerTier}/${maxStageTier}</strong></span>
@@ -460,30 +455,32 @@ window.GameMain = {
         grid.innerHTML = "";
         const p = this.state.player;
         const morphs = window.GameData.MORPHOLOGIES;
+        const curStageNum = this.state.stageIndex + 1;
         const maxStageTier = window.GameCombat.getStageMaxTier
             ? window.GameCombat.getStageMaxTier(this.state.stageIndex)
-            : 10;
+            : curStageNum * 2;
 
         morphs.forEach((m) => {
-            const isUnlocked = p.unlockedMorphologies.includes(m.id) || m.dnaCost === 0;
-            const isSelected = p.morphologyId === m.id;
-            const isStageLocked = m.tier > maxStageTier;
-            const reqStageNum = Math.max(1, Math.ceil((m.tier - 1) / 2));
+            const reqStageNum = m.reqStage || Math.ceil(m.tier / 2);
+            // STRICT CHECK: Stage Lock overrides everything!
+            const isStageLocked = m.tier > maxStageTier || reqStageNum > curStageNum;
+            const isUnlocked = !isStageLocked && (p.unlockedMorphologies.includes(m.id) || m.dnaCost === 0);
+            const isSelected = !isStageLocked && p.morphologyId === m.id;
             const canAfford = !isStageLocked && p.dna >= m.dnaCost;
 
             const card = document.createElement("button");
             card.className = "morph-card" + (isSelected ? " active" : "");
-            if (!isUnlocked && (!canAfford || isStageLocked)) {
-                card.style.opacity = "0.48";
+            if (isStageLocked || (!isUnlocked && !canAfford)) {
+                card.style.opacity = "0.45";
             }
 
             let statusBadge = "";
-            if (isSelected) {
+            if (isStageLocked) {
+                statusBadge = `<div style="font-size:9px;color:#94a3b8;font-weight:800;">🔒 STAGE ${reqStageNum}+</div>`;
+            } else if (isSelected) {
                 statusBadge = `<div style="font-size:9px;color:#34d399;font-weight:800;">✓ EQUIPPED</div>`;
             } else if (isUnlocked) {
                 statusBadge = `<div style="font-size:9px;color:#93c5fd;font-weight:800;">UNLOCKED</div>`;
-            } else if (isStageLocked) {
-                statusBadge = `<div style="font-size:9px;color:#94a3b8;font-weight:800;">🔒 STAGE ${reqStageNum}+</div>`;
             } else {
                 statusBadge = `<div style="font-size:9px;color:${canAfford ? '#fbbf24' : '#f87171'};font-weight:800;">🔒 ${m.dnaCost} 🧬</div>`;
             }
@@ -493,31 +490,30 @@ window.GameMain = {
                 <div class="morph-name">${m.name}</div>
                 ${statusBadge}
             `;
-            card.title = `${m.name} (Tier ${m.tier}): ${m.desc}`;
+            card.title = `${m.name} (Tier ${m.tier} • Stage ${reqStageNum}+): ${m.desc}`;
 
             card.addEventListener("click", () => {
                 const countLabel = document.getElementById("morph-count-label");
-                if (isUnlocked) {
-                    p.morphologyId = m.id;
-                } else if (isStageLocked) {
+                if (isStageLocked) {
                     if (countLabel) {
-                        countLabel.innerHTML = `<span style="color:#fbbf24">🔒 Reach Stage ${reqStageNum} underground to evolve ${m.name} (Tier ${m.tier})!</span>`;
+                        countLabel.innerHTML = `<span style="color:#fbbf24">🔒 Slay Bosses to reach Stage ${reqStageNum} and unlock ${m.name}!</span>`;
                     }
                     return;
+                }
+                if (isUnlocked) {
+                    p.morphologyId = m.id;
                 } else if (p.dna >= m.dnaCost) {
                     p.dna -= m.dnaCost;
                     p.unlockedMorphologies.push(m.id);
                     p.morphologyId = m.id;
-                    this.saveProgress();
                     if (window.GameAudio) window.GameAudio.playSFX("evolve");
                 } else {
                     if (countLabel) {
-                        countLabel.innerHTML = `<span style="color:#f87171">Need ${m.dnaCost} 🧬 DNA to unlock ${m.name}! (Eat pulp & hunt bugs)</span>`;
+                        countLabel.innerHTML = `<span style="color:#f87171">Need ${m.dnaCost} 🧬 DNA to unlock ${m.name}! (Hunt monsters)</span>`;
                     }
                     return;
                 }
 
-                this.saveProgress();
                 if (countLabel) countLabel.textContent = `Tier ${m.tier}/${morphs.length} • ${m.desc}`;
                 this.refreshModalAll();
                 if (window.GameAudio) window.GameAudio.playSFX("click");
@@ -579,6 +575,10 @@ window.GameMain = {
         const p = this.state.player;
         slotsWrap.innerHTML = "";
         pickerWrap.innerHTML = "";
+
+        if (this.state.selectedSlotIndex >= p.segments.length) {
+            this.state.selectedSlotIndex = 1;
+        }
 
         for (let i = 1; i < p.segments.length; i++) {
             const organId = p.segmentOrgans[i] || "none";
@@ -658,7 +658,8 @@ window.GameMain = {
         this.saveProgress();
         const curIdx = this.state.stageIndex;
         const cfg = window.GameData.STAGES[curIdx];
-        const nextIdx = Math.min(window.GameData.STAGES.length - 1, curIdx + 1);
+        const isFinalStage = curIdx >= window.GameData.STAGES.length - 1;
+        const nextIdx = isFinalStage ? curIdx : curIdx + 1;
 
         this.state.mode = "cutscene";
         this.state.cutscene = {
@@ -667,12 +668,49 @@ window.GameMain = {
             duration: 3.8,
             fromStageIdx: curIdx,
             toStageIdx: nextIdx,
+            isVictory: isFinalStage,
             type: cfg.cutscene.type,
             title: cfg.cutscene.title,
             caption: cfg.cutscene.caption,
             nextTitle: cfg.cutscene.nextTitle
         };
+        if (window.SDK && window.SDK.happyTime) window.SDK.happyTime();
         if (window.GameAudio) window.GameAudio.playSFX("evolve");
+    },
+
+    showVictoryOverdriveModal() {
+        this.clearAllInputs();
+        this.state.mode = "gameover";
+        if (window.PortalSDK) window.PortalSDK.GameplayStop();
+
+        // Enter Endless Core Overdrive in Stage 5 (Uncapped Level 99 + Scaled Boss!)
+        const stage5 = window.GameData.STAGES[4];
+        stage5.levelCap = 99;
+        stage5.maxSegments = 14;
+        const boss5 = window.GameData.BOSSES.find(b => b.stage === 5);
+        if (boss5) {
+            boss5.level = this.state.player.level + 5;
+            boss5.hp = Math.round(boss5.hp * 1.6);
+            boss5.dmg = Math.round(boss5.dmg * 1.35);
+        }
+
+        const goModal = document.getElementById("gameover-modal");
+        if (goModal) {
+            const titleEl = goModal.querySelector(".modal-title");
+            const descEl = goModal.querySelector("p");
+            const btn1 = document.getElementById("btn-revive-ad");
+            const btn2 = document.getElementById("btn-retry-stage");
+            if (titleEl) {
+                titleEl.style.color = "#fbbf24";
+                titleEl.textContent = "👑 APEX CORE SOVEREIGN!";
+            }
+            if (descEl) {
+                descEl.innerHTML = `You evolved from a tiny larva inside an Orchard Apple to conquer the 5,000m Planetary Core!<br><br><strong style="color:#34d399">Final Score: ${this.state.score} • Level ${this.state.player.level}</strong>`;
+            }
+            if (btn1) btn1.textContent = "🔥 ENTER ENDLESS CORE OVERDRIVE (LV.99 CAP)";
+            if (btn2) btn2.textContent = "🔄 Continue Burrowing in Core Overdrive";
+            goModal.classList.remove("hidden");
+        }
     },
 
     updateHUD() {
@@ -687,20 +725,20 @@ window.GameMain = {
         }
 
         const elName = document.getElementById("hud-name-lv");
-        if (elName) elName.textContent = `🐛 ${p.name} Lv.${p.level} (Tier ${p.combatPowerTier}/${maxStageTier})`;
+        if (elName) elName.textContent = `🐛 ${p.name} Lv.${p.level}/${cfg.levelCap} (Tier ${p.combatPowerTier}/${maxStageTier})`;
 
         const elDepth = document.getElementById("hud-depth");
-        if (elDepth) elDepth.textContent = `🧬 ${p.dna} DNA • 🧭 ${this.state.currentDepthMeters}m (Best: ${this.state.bestDepthMeters || 0}m)`;
+        if (elDepth) elDepth.textContent = `🧬 ${p.dna} DNA • 🧭 ${this.state.currentDepthMeters}m`;
 
-        const xpPct = Math.min(100, Math.round((this.state.stageXP / cfg.targetXP) * 100));
         const killsTxt = `${Math.min(cfg.reqKills, this.state.stageKills)}/${cfg.reqKills}`;
+        const eliteTxt = `${Math.min(cfg.reqEliteKills || 2, this.state.stageEliteKills || 0)}/${cfg.reqEliteKills || 2}`;
         const upgTxt = `${Math.min(cfg.reqUpgrades, p.upgradeCount)}/${cfg.reqUpgrades}`;
 
         const elStratum = document.getElementById("hud-stratum");
         if (elStratum) {
             elStratum.textContent = this.state.bossSpawned
                 ? `⚠️ SLAY ${cfg.name} BOSS!`
-                : `${cfg.name} • XP ${xpPct}% • Kills ${killsTxt} • Upgrades ${upgTxt}`;
+                : `Goal: Lv.${cfg.levelCap} • Kills ${killsTxt} (Elite ${eliteTxt}) • Upgrades ${upgTxt}`;
         }
 
         const elBuff = document.getElementById("hud-buff");
@@ -787,12 +825,16 @@ window.GameMain = {
         } else if (this.state.mode === "cutscene") {
             this.state.cutscene.progress += dt / this.state.cutscene.duration;
             if (this.state.cutscene.progress >= 1.0) {
-                const nextIdx = this.state.cutscene.toStageIdx;
-                this.state.player.hp = this.state.player.maxHp;
-                window.GameCombat.recalcPlayerStats(this.state.player, nextIdx);
-                window.GameCombat.initStageWorld(this.state, nextIdx);
-                this.saveProgress();
-                this.state.mode = "playing";
+                if (this.state.cutscene.isVictory) {
+                    this.showVictoryOverdriveModal();
+                } else {
+                    const nextIdx = this.state.cutscene.toStageIdx;
+                    window.GameCombat.recalcPlayerStats(this.state.player, nextIdx);
+                    this.state.player.hp = this.state.player.maxHp;
+                    window.GameCombat.initStageWorld(this.state, nextIdx);
+                    this.saveProgress();
+                    this.state.mode = "playing";
+                }
             }
         }
 
